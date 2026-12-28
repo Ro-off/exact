@@ -6,6 +6,8 @@ The [website guide](AUTHORING.md) shows how to publish an app. Each row below gi
 
 Use `clip-path="inset(50%)"` to clip a whole box while preserving its layout size. A binding such as `clip-path=(clipped ? "inset(50%)" : "none")` changes which points can receive pointer input. The button keeps its accessible name and keyboard focus behavior.
 
+iOS refuses that binding. Outside an SVG, it accepts only a literal `inset()` with square corners, or `none`, on a `button` or on a `text` that is not inside a button or another `text`. See [Clip a control and keep its name](../docs/site/pages/accessibility.md#clip-a-control-and-keep-its-name).
+
 To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` on a common ancestor, `view-timeline="--card block 20px"` on the card and `animation-timeline="--card"` on the sibling with the animation. The inset moves both edges of the visible range inward by 20 CSS pixels.
 
 A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
@@ -212,7 +214,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 
 | Contract style | Web projection |
 |---|---|
-| `-exact-additional-safe-area`, `-exact-glass-tint`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Accepted without effect (a native host's behaviour, with no CSS property) |
+| `-exact-additional-safe-area`, `-exact-control-size`, `-exact-glass-tint`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Accepted without effect (a native host's behaviour, with no CSS property) |
 | `translate` | CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-webkit-font-smoothing`, `-webkit-text-stroke-color`, `-webkit-text-stroke-width`, `accent-color`, `align-content`, `align-items`, `align-self`, `animation-range` | CSS property of the same name |
 | `animation-timeline`, `animation`, `appearance`, `aspect-ratio`, `backdrop-filter`, `backface-visibility`, `background-attachment`, `background-clip`, `background-color`, `background-image`, `border-bottom-color`, `border-bottom-left-radius` | CSS property of the same name |
@@ -243,8 +245,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
-| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-symbol-variant` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
-| `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-symbol-variant`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |

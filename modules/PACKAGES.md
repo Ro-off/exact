@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 27 standard packages, named `@exact/<name>`. Their
+Exact includes 28 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -32,8 +32,10 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts) and photos or videos
-  with [`pickMedia`](#exactphotos).
+  choose contacts with [`@exact/contacts`](#exactcontacts) and search the
+  photo library with [`@exact/photos`](#find-a-photo-by-its-capture-time).
+  Standalone iOS, macOS and Android apps without collections can pick
+  photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
@@ -50,6 +52,10 @@ a host that cannot link these providers.
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, Linux apps and installed
   web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- Standalone iOS apps without collections or Canvas drawers in `data/`
+  can receive a call, even while the app is closed, with
+  [`@exact/calls`](#exactcalls) and a
+  [call transport](AUTHORING.md#bring-a-call-transport-to-ios).
 - Standalone iOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -104,6 +110,7 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/calls`](#exactcalls) | Receive a call on iOS, even while the app is closed | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -116,14 +123,14 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
-| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
+| [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
-| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
@@ -132,14 +139,16 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web
+`@exact/pencil`, the Android and web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `hingeChanges` stream from
 `@exact/sensors`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on Android and the web, the `pushEvents`
-stream from `@exact/notifications`.
+`@exact/local-network`, the iOS, macOS and Android `promptStreaming` stream
+from `@exact/language-model`, the iOS `callEvents` stream from `@exact/calls`
+and, on Android and the web, the `pushEvents` stream from
+`@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -612,6 +621,62 @@ name the package in `app.json`:
 
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
+
+### `@exact/calls`
+
+A standalone iOS app without collections or Canvas drawers in `data/` can show
+the system's incoming call screen, even while the app is closed. Every other host
+refuses the package. For other messages, use
+[`@exact/notifications`](#exactnotifications).
+
+The package reports the call and your own Swift provider carries the sound.
+First [add a call transport](AUTHORING.md#bring-a-call-transport-to-ios) that
+requires `media.microphone` and `device.calls`. Then list both packages and
+all four grants in `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.calls", "name": "Calls" },
+  "packages": ["@exact/calls", "local/transport"],
+  "grants": ["app.launch", "device.calls-push", "media.microphone", "device.calls"],
+  "apple": {
+    "permissions": { "NSMicrophoneUsageDescription": "Let the other caller hear you." }
+  }
+}
+```
+
+Keep one `callEvents` resource in the root component. Only the app's first
+window can read it, and a second reader fails with the code `busy`. Call
+the transport from the same app. Without that call, `exact check ios` refuses
+the `device.calls` grant.
+
+```contract
+use callEvents, CallEvent from "@exact/calls"
+use start from "local/transport"
+
+component App:
+  resource event = callEvents() as shape CallEvent
+  mutation started as shape bool
+  action call:
+    send started = start()
+  view:
+    column:
+      text event.kind
+      button "Call" press=call
+```
+
+Read `event.kind` to see what happened:
+
+- `token`: `event.token` is the address for calls to this device. Send it to
+  your server. An empty token means that the address is no longer valid.
+- `incoming`: a call arrived. `id`, `displayName` and `video` describe it.
+- `answer`: the person answered the call.
+- `decline`: the person declined the call.
+- `end`: an answered call ended, or the system could not show the call or
+  reset it.
+
+[Receive an incoming call on iOS](packages/calls/README.md) describes the push
+that your server sends, the signing it needs and how to test on an iPhone.
 
 ### `@exact/clipboard`
 

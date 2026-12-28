@@ -211,6 +211,33 @@ A button whose title changes can keep one width: see [Keep a button as wide as i
 
 A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
+### Set the size of a control
+
+Set `-exact-control-size` on a native button, a single-line text `input` or a `select` to use one of the platform's control sizes. The sizes are `mini`, `small`, `regular` (or `medium`), `large` and `extra-large`.
+
+```contract
+component App:
+  state title = ""
+  state status = "open"
+  state compact = true
+  action toggle:
+    compact = !compact
+  view:
+    column gap=12 padding=16:
+      input bind=title aria-label="Title" placeholder="Title" -exact-control-size=(compact ? "small" : "regular")
+      select bind=status aria-label="Status" -exact-control-size="small":
+        option "Open" value="open"
+        option "Done" value="done"
+      button "Change size" press=toggle buttonStyle="bordered-prominent" -exact-control-size="large"
+```
+
+- **macOS** sizes buttons, text fields and menus. `extra-large` needs macOS 26 and draws as `large` on earlier versions.
+- **iOS** sizes buttons and menus, and draws `extra-large` as `large`. A text field ignores the attribute: set its `height` and `font-size` instead. To size a button with a glass `buttonStyle`, set [`host.ios.minimumOS`](../../@main/contract/reference/APP-JSON.md#identity-and-install) to `"26.0"` or later, or use `bordered`.
+- **The web, Android and Linux** accept the attribute without effect.
+- **Windows** refuses the attribute. Leave it out there.
+
+Write the size as a literal or choose between literals, as the example does. On iOS, macOS, Android and Linux, `exact check` refuses a size from a state that can hold any text. On every host it refuses the attribute on other controls, such as a `textarea`, a colour input or a date input, and on a button drawn as a plain box (`lower-button-style-attr`).
+
 ## Text fields
 
 On standalone iOS, [add the system Clear button](access-hatches.md) to a plain field with `input bind=reading hatch="clear-reading"`.
