@@ -90,6 +90,7 @@ mod headings;
 mod icon_svg;
 pub mod icons;
 mod identity;
+mod image_fade;
 mod images;
 mod intersect;
 mod keyframes;
@@ -117,6 +118,7 @@ mod popover_surface;
 mod region_nodes;
 mod resource_args;
 mod roles;
+pub use roles::applied as applied_role;
 mod root_names;
 mod route_parts;
 mod routes;
@@ -1045,6 +1047,7 @@ fn lower_body<'a>(
         )?;
     }
     let view = l.scene_view(view);
+    l.list_menus(&view, &scope)?;
     l.nodes(&view, None, None, &scope, 0, None);
     if !l.errors.is_empty() {
         // Row slots name regions a refused element may not have lowered.
