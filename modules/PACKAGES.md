@@ -52,8 +52,9 @@ a host that cannot link these providers.
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, Linux apps and installed
   web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
-- Standalone iOS and Android apps without collections can exchange packets with
-  nearby devices through [`@exact/bluetooth`](#exactbluetooth).
+- Standalone iOS and Android apps without collections can find nearby
+  Bluetooth LE devices and exchange packets with
+  [`@exact/bluetooth`](#exactbluetooth).
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can receive a call, even while the app is closed, with
   [`@exact/calls`](#exactcalls) and a
