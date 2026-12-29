@@ -279,6 +279,21 @@ pub(super) fn checks() -> String {
       root.syncMotionApply([6])
       opacity(side, 0.9)
       root.leftward = nil
+      root.credit.top = 40
+      tree.nodes[7]?.y = 0
+      tree.nodes[8]?.y = 120
+      root.syncMotionApply([7, 8])
+      feed.contentOffset.y = -12
+      opacity(row, 0.75)
+      feed.contentOffset.y = -42
+      opacity(row, 0.75)
+      tree.nodes[8]?.y = 1080
+      root.syncMotionApply([8])
+      feed.contentOffset.y = 948
+      opacity(row, 0.75)
+      feed.contentOffset.y = 978
+      opacity(row, 0.75)
+      root.credit = .zero
       tree.parents[7] = 1
       root.syncMotionApply([7])
       opacity(row, 1)

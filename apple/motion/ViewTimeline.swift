@@ -43,8 +43,9 @@ import UIKit
     let size = horizontal ? port.width : port.height
     let extent = horizontal ? content.width - visible.width : content.height - visible.height
     guard extent > 0, size > 0 else { return nil }
-    let offset = horizontal ? port.minX : port.minY
-    let distance = min(max(offset, 0), extent) + size - start
+    let offset = horizontal ? visible.minX : visible.minY
+    let leadingCredit = horizontal ? credit.left : credit.top
+    let distance = min(max(offset, 0), extent) + leadingCredit + size - start
     var at = reversed ? size + length - distance : distance
     var span = size + length
     if let inset {
