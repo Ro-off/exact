@@ -34,6 +34,7 @@ fn while_busy(later: Option<Value>) {
     .unwrap();
     settings.save(&plan, id, &Value::from("A"));
     busy.recv_timeout(limit).unwrap();
+    let writing = settings.load(&plan, id);
 
     // A string has a one-byte tag and a four-byte length.
     let full = Value::from("b".repeat(262_139));
@@ -47,6 +48,7 @@ fn while_busy(later: Option<Value>) {
     resume.send(()).unwrap();
     drop(settings);
 
+    assert_eq!(writing, Some(Value::str("A")));
     let reopened = Settings::open(&folder, |_| {}).unwrap();
     assert_eq!(
         told.try_iter().collect::<Vec<_>>(),
