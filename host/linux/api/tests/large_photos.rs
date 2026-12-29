@@ -1,7 +1,7 @@
 //! A JPEG above four megapixels, reduced while it decodes (LLP 1231.000 D3).
 #[path = "../../tests/photos/large.rs"]
 mod large;
-use exact_linux_api::{own_still, raster, still, Still};
+use exact_linux_api::{copied_png, own_still, raster, still, Still};
 use large::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -150,4 +150,40 @@ fn seeded_the_end_of_a_thumbnail_is_not_the_end_of_the_photo() {
             );
         }
     }
+}
+
+#[test]
+fn a_png_is_checked_for_a_copy_row_by_row() {
+    let _one = ONE.lock();
+    // In RGB the whole picture takes 34 MiB.
+    let (w, h) = (4000, 3000);
+    let upright = png(w, h, 1);
+    let (copied, held) = peak(|| copied_png(&upright).unwrap());
+    assert!(*copied == *upright);
+    assert!(held < 1 << 20, "{held}");
+    // Damage in the last rows, and an end that is missing, are still found.
+    let end = upright.len() - 12;
+    for damaged in [&upright[..end], &upright[..end - 20]] {
+        assert!(copied_png(damaged).is_err());
+    }
+}
+
+/// Chromium and Firefox turn a PNG only if its EXIF data comes before its pixels.
+#[test]
+fn a_png_with_its_orientation_after_the_pixels_stays_as_it_is() {
+    let _one = ONE.lock();
+    let before = png(40, 30, 6);
+    let turned = raster(&before).unwrap();
+    assert_eq!((turned.width, turned.height), (30, 40));
+    // The signature and the header take 33 bytes, the EXIF chunk 38 and the end 12.
+    let (start, rest) = before.split_at(33);
+    let (exif, rest) = rest.split_at(38);
+    let (pixels, end) = rest.split_at(rest.len() - 12);
+    assert_eq!(&exif[4..8], b"eXIf");
+    let after = [start, pixels, exif, end].concat();
+    let plain = raster(&png(40, 30, 1)).unwrap();
+    let shown = raster(&after).unwrap();
+    assert_eq!((shown.width, shown.height), (40, 30));
+    assert!(shown.rgba == plain.rgba);
+    assert!(*copied_png(&after).unwrap() == *after);
 }

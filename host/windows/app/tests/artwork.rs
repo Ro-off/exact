@@ -11,7 +11,7 @@ use exact_linux::frame::Grid;
 use exact_windows::Display;
 use exact_windows_api::{describe, encode, Art, Runner};
 use exact_windows_app::{check, Standard};
-use large::{framed, jpeg, near, padded, striped, turned, TURNED};
+use large::{framed, jpeg, near, padded, png, striped, turned, TURNED};
 use std::path::Path;
 use support::*;
 
@@ -478,14 +478,15 @@ fn corners_are(display: &Display<Standard>, expected: [[u8; 3]; 4], of: &str) {
 fn seeded_a_phones_photo_shows_upright_from_the_package_and_the_network() {
     let photo = jpeg(4000, 3000);
     for (orientation, corners) in (1..).zip(TURNED) {
-        let bytes = turned(&photo, orientation);
-        let web = serve(bytes.clone());
-        for source in ["assets/photo.jpg", web.as_str()] {
-            let mut page = photo_page(&bytes, source);
-            page.says("told loaded.");
-            show(&mut page.display);
-            corners_are(&page.display, corners, &format!("{source} {orientation}"));
-            assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+        for bytes in [turned(&photo, orientation), png(400, 300, orientation)] {
+            let web = serve(bytes.clone());
+            for source in ["assets/photo.jpg", web.as_str()] {
+                let mut page = photo_page(&bytes, source);
+                page.says("told loaded.");
+                show(&mut page.display);
+                corners_are(&page.display, corners, &format!("{source} {orientation}"));
+                assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+            }
         }
     }
 }

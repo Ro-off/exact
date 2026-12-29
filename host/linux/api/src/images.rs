@@ -2,7 +2,7 @@
 use super::*;
 use exact_core_plan::{direct, icons};
 use exact_plan::{Opcode, TypeKind};
-use image::{ImageDecoder, ImageFormat};
+use image::{metadata::Orientation, ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(feature = "photos")]
@@ -467,6 +467,10 @@ impl Images {
                     images
                         .natural
                         .extend(baked.1.map(|size| (source.clone(), size)));
+                } else if let Some(upright) =
+                    upright_png(bytes).map_err(|e| format!("{source}: {e}"))?
+                {
+                    *bytes = upright;
                 }
                 charge(&mut remaining, source, bytes.len())?;
             }
@@ -643,6 +647,19 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Baked, String> {
         ..
     } = still_of::<false>(bytes, (u32::MAX, u32::MAX), 4 * MIB as u32)?;
     let reduced = (natural != (photo.width, photo.height)).then_some(natural);
+    Ok((pack(&photo)?, reduced))
+}
+
+/// The PNG again with its pixels turned, or `None` if it is upright. The presenters then
+/// decode a packaged PNG as it is.
+fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    if orientation(png_reader(bytes)?.info()) == Orientation::NoTransforms {
+        return Ok(None);
+    }
+    pack(&png(bytes)?).map(Some)
+}
+
+fn pack(photo: &Raster) -> Result<Vec<u8>, String> {
     let mut data = vec![];
     let mut encoder = png::Encoder::new(&mut data, photo.width, photo.height);
     encoder.set_color(png::ColorType::Rgba);
@@ -651,7 +668,7 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Baked, String> {
         .write_image_data(&photo.rgba)
         .map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
-    Ok((data, reduced))
+    Ok(data)
 }
 
 /// A decoded picture and what it can still give.
@@ -724,7 +741,7 @@ fn reduced<const OWN: bool>(
     cover: (u32, u32),
     most: u32,
 ) -> Result<Option<Still>, String> {
-    use image::{metadata::Orientation, DynamicImage, GrayImage, RgbImage};
+    use image::{DynamicImage, GrayImage, RgbImage};
     use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
 
     if !bytes.starts_with(&[0xff, 0xd8]) {
@@ -880,13 +897,17 @@ fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster,
         return Err("expected an image within 8192 pixels per side and 4 megapixels".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut pixels = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    pixels.apply_orientation(orientation);
-    Ok(Raster {
+    let pixels = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    Ok(upright(pixels, orientation))
+}
+
+fn upright(mut pixels: image::DynamicImage, turn: Orientation) -> Raster {
+    pixels.apply_orientation(turn);
+    Raster {
         width: pixels.width(),
         height: pixels.height(),
         rgba: pixels.into_rgba8().into_raw(),
-    })
+    }
 }
 
 fn valid_dimensions(width: u32, height: u32) -> bool {
@@ -931,6 +952,13 @@ fn png_reader_of<const OWN: bool>(bytes: &[u8]) -> Result<PngReader<'_>, String>
     Ok(reader)
 }
 
+/// What the EXIF data before the pixels of a PNG says. Browsers ignore it after them.
+fn orientation(header: &png::Info) -> Orientation {
+    let exif = header.exif_metadata.as_deref();
+    exif.and_then(Orientation::from_exif_chunk)
+        .unwrap_or(Orientation::NoTransforms)
+}
+
 fn thumbnail_fits(w: u32, h: u32, width: u32, height: u32) -> bool {
     w > 0 && h > 0 && w <= width / 4 && h <= height / 4 && w * height == h * width
 }
@@ -972,17 +1000,23 @@ pub fn png(bytes: &[u8]) -> Result<Raster, String> {
 
 fn png_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
     let reader = png_reader_of::<OWN>(bytes)?;
+    let turn = orientation(reader.info());
     let (width, height, rgba) =
         read_png(reader, |[r, g, b]| [r, g, b, 255], std::convert::identity)?;
-    Ok(Raster {
-        width,
-        height,
-        rgba,
-    })
+    if turn == Orientation::NoTransforms {
+        return Ok(Raster {
+            width,
+            height,
+            rgba,
+        });
+    }
+    let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid PNG size")?;
+    Ok(upright(pixels.into(), turn))
 }
 
 /// Expand opaque rows in the destination layout. Only images with alpha
-/// need a conversion pass over four-channel samples.
+/// need a conversion pass over four-channel samples. The packager has turned
+/// the picture upright.
 pub fn png_pixels(
     bytes: &[u8],
     opaque: impl Fn([u8; 3]) -> [u8; 4],
