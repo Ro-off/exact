@@ -28,7 +28,7 @@ component App:
       input id="line" testId="line" bind=line aria-label="Expression" width=240 height=34
       textarea id="note" testId="note" bind=note aria-label="Note" width=240 height=80 line-height="24px"
       input id="secret" testId="secret" type="password" bind=secret aria-label="Password" width=240 height=34
-      scroll document scroll=report id="s" testId="s" width=240 height=100 flex-shrink=0:
+      scroll document=(rows == 4) scroll=report id="s" testId="s" width=240 height=100 flex-shrink=0:
         for i in range(rows) key=i:
           text "Body" height=100 flex-shrink=0
       scroll testId="nudge" width=240 height=20 flex-shrink=0 scroll=moved:
@@ -46,6 +46,7 @@ component App:
       text more testId="more"
       text last testId="event"
       row:
+        button "Missing" press=down(-120) testId="missing"
         button "Grow" press=grow testId="grow"
         button "Down" press=down(120) testId="down"
         button "End" press=down(999) testId="end"

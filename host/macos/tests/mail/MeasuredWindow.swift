@@ -100,9 +100,11 @@ extension ExactMacAppDelegate {
     scroller("60 100 300 true")
     scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
     scroller("200 100 300 false")
-    for (button, offset) in [("start", 0), ("grow", 0), ("down", 120), ("end", 300)] {
+    for (button, offset) in [
+      ("missing", 200), ("grow", 200), ("start", 0), ("down", 120), ("end", 300),
+    ] {
       require(host.performAccessiblePress(find(button)!), button)
-      let height = button == "start" ? 300 : 400
+      let height = button == "missing" ? 300 : 400
       let width = Int(scroll.contentView.bounds.width)
       let expected = "0 \(offset) \(width) \(height) \(width) 100"
       until(expected) {
