@@ -224,6 +224,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
+        if selected.archive_plan.canvas_capture {
+            header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
@@ -251,6 +254,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     if selected.markdown_editor {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
+        swift.push_str(include_str!("../../../apple/selection/MarkdownStyle.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
                 "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }; typing[.kern] = area.typingAttributes[.kern]";
