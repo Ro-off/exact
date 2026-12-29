@@ -277,24 +277,6 @@ extension ExactMacAppDelegate {
     until("both windows visible") {
       [host, detail].allSatisfy { label("page", in: $0) == "visible live 0 idle" }
     }
-    guard let sibling = detail.window as? ExactWindow else { fatalError("missing sibling") }
-    app.keyForTest = sibling
-    // AppKit suspends animation ticks while the display sleeps.
-    let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-    let other = sibling.overlayState
-    press("peek", in: host)
-    until("floating and fading") {
-      let state = window.overlayState
-      return state.floating && state.clickThrough && (asleep || state.opacity < 1)
-    }
-    let midway = window.alphaValue
-    if !asleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      precondition(midway > 0.25, "fade jumped to its destination")
-    }
-    press("restore", in: host)
-    until("replacement fade") { window.overlayState == (false, false, 1) }
-    precondition(sibling.overlayState == other)
-    app.keyForTest = nil
     let original = host.session
     press("hide", in: host)
     until("command-only hide") { keptWindow.active && window.alphaValue == 0.375 }
@@ -331,6 +313,28 @@ extension ExactMacAppDelegate {
       label("title", in: detail) == "Starred", host.session == original
     else { fatalError("Dock reopen lost the scrolled inbox or its sibling") }
     page("visible live 3 idle")
+    guard let sibling = detail.window as? ExactWindow else { fatalError("missing sibling") }
+    app.keyForTest = sibling
+    // AppKit suspends animation ticks while the display sleeps.
+    var asleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    let start = window.alphaValue
+    let other = sibling.overlayState
+    press("peek", in: host)
+    until("floating and fading") {
+      let state = window.overlayState
+      return state.floating && state.clickThrough && (asleep || state.opacity < start)
+    }
+    let midway = window.alphaValue
+    if !asleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      precondition(midway > 0.25, "fade jumped to its destination")
+    }
+    press("restore", in: host)
+    until("replacement fade") {
+      let state = window.overlayState
+      return !state.floating && !state.clickThrough && (asleep || state.opacity == 1)
+    }
+    precondition(sibling.overlayState == other)
+    app.keyForTest = nil
     // The next page hides Share itself. Moving another command past it must
     // leave its place in the inbox alone.
     press("leave", in: detail)
