@@ -947,10 +947,7 @@ fn build_at(
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        hooks.attach_image_sources(
-            &mut sources,
-            own.config.playback.audio || own.config.show_file,
-        );
+        hooks.attach_image_sources(&mut sources, &own.config);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(
