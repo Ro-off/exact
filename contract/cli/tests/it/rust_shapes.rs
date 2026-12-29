@@ -303,30 +303,7 @@ component App:
     for flags in [&["--sources", "--sources"][..], &["--check"]] {
         assert_eq!(rust().args(flags).output().unwrap().status.code(), Some(2));
     }
-    let generated = run(rust().args(["--sources", "--source-dir", "worker"]));
-    let schema =
-        exact_plan::Plan::decode(&std::fs::read(dir.join("worker/sources.plan")).unwrap()).unwrap();
-    assert!(schema.nodes.is_empty());
-    assert_eq!(exact_core_plan::app_sources(&schema), ["loadStats"]);
-    assert_eq!(schema.sources[0].ty, plan.sources[0].ty);
-    assert_eq!(schema.source_params, plan.source_params);
-    assert_eq!(
-        std::fs::read_to_string(dir.join("worker/sources.json")).unwrap(),
-        r#"["loadStats"]"#
-    );
-    assert!(!rust()
-        .args(["--sources", "--source-dir", "worker"])
-        .status()
-        .unwrap()
-        .success());
-    assert_eq!(
-        rust()
-            .args(["--source-dir", "worker"])
-            .status()
-            .unwrap()
-            .code(),
-        Some(2)
-    );
+    let generated = run(rust().arg("--sources"));
     // The compiled copy below is what the command prints.
     assert_eq!(generated, include_str!("rust_shapes/sources.rs.txt"));
     dispatches_typed_sources();
@@ -362,4 +339,120 @@ component App:
         .arg(&bin));
     run(&mut Command::new(&bin));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn source_dir_writes_the_app_calls_and_types_without_the_view() {
+    use exact_plan::Plan;
+    let source = r#"type Account = { subject: string, state: string }
+
+type Row = {
+  id: string,
+  level: enum<"low", "high">,
+  tags: string[3],
+}
+
+source remote() as shape Row[]
+  url "https://example.com/rows"
+
+component App:
+  resource account = exactAccount() as shape Account
+  resource rows = remote()
+  resource stats = loadStats("a", 2) as shape Row
+  resource names = listNames() as shape string[]
+  view:
+    text `${account.state} ${rows.length} ${stats.id} ${names.length} a string of the view`
+"#;
+    let app = super::diagnostics::App::new("source-dir");
+    app.write("app.contract", source);
+    app.write(
+        "app.json",
+        r#"{
+  "app": {
+    "id": "com.exact.sourceschema",
+    "name": "Source schema"
+  },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://id.example",
+    "clientId": "app",
+    "authorizationEndpoint": "https://id.example/authorize",
+    "tokenEndpoint": "https://id.example/token",
+    "scopes": [
+      "openid"
+    ],
+    "callback": "com.exact.sourceschema:/oauth",
+    "secret": "auth.access_token"
+  }
+}"#,
+    );
+    let rust = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .current_dir(&app.0)
+            .args(["rust", "app.contract"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let written = |name: &str| std::fs::read(app.0.join("out/worker").join(name)).unwrap();
+    let with_dir = ["--sources", "--source-dir", "out/worker"];
+
+    let first = rust(&with_dir);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(first.stdout, rust(&["--sources"]).stdout);
+    let printed = String::from_utf8(first.stdout).unwrap();
+    assert!(printed.contains("fn load_stats("), "{printed}");
+    assert!(!printed.contains("fn exact_account("), "{printed}");
+
+    let bytes = written("sources.plan");
+    let schema = Plan::decode(&bytes).unwrap();
+    let (plan, _) = contract::compile_path_for_rust(&app.0.join("app.contract")).unwrap();
+    let names = ["listNames", "loadStats"];
+    assert_eq!(exact_core_plan::app_sources(&schema), names);
+    assert_eq!(written("sources.json"), br#"["listNames","loadStats"]"#);
+    let signatures = |plan: &Plan| {
+        names.map(|name| {
+            let row = plan.sources.iter().find(|s| plan.str(s.name) == name);
+            let row = row.unwrap();
+            let params = row.params.iter();
+            let params = params.map(|p| plan.source_params[p.0 as usize].ty);
+            (params.collect::<Vec<_>>(), row.ty)
+        })
+    };
+    assert_eq!(signatures(&schema), signatures(&plan));
+    let types = |plan: &Plan| {
+        let types = plan.types.iter();
+        let types = types.map(|t| (t.kind, t.elem, t.fields, plan.str(t.name).to_owned()));
+        let fields = plan.fields.iter();
+        let fields = fields.map(|f| (plan.str(f.name).to_owned(), f.ty));
+        (types.collect::<Vec<_>>(), fields.collect::<Vec<_>>())
+    };
+    assert_eq!(types(&schema), types(&plan));
+    assert!(!schema.list_maxima.is_empty());
+    assert_eq!(schema.list_maxima, plan.list_maxima);
+    assert_eq!(schema.sources.len(), names.len());
+    assert!(schema.nodes.is_empty() && schema.fetches.is_empty());
+    assert!(!schema.strings.iter().any(|s| s.contains("of the view")));
+
+    // A build runs the command again over its earlier output.
+    std::fs::write(app.0.join("out/worker/sources.plan"), "stale").unwrap();
+    std::fs::write(app.0.join("out/worker/sources.json"), "stale").unwrap();
+    assert!(rust(&with_dir).status.success());
+    assert_eq!(written("sources.plan"), bytes);
+    assert_eq!(written("sources.json"), br#"["listNames","loadStats"]"#);
+
+    for args in [
+        &["--source-dir", "other"][..],
+        &["--sources", "--source-dir"],
+        &[
+            "--sources",
+            "--source-dir",
+            "other",
+            "--source-dir",
+            "other",
+        ],
+    ] {
+        assert_eq!(rust(args).status.code(), Some(2), "{args:?}");
+    }
+    assert!(!app.0.join("other").exists());
 }

@@ -474,9 +474,9 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
-/// A worker only needs the type table and the calls it can answer. Keep type
-/// IDs stable while interning just the strings used in these tables.
-fn source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
+/// The app's calls and the type table, without the view. Type ids stay those of `plan`;
+/// only the strings that these tables name are kept.
+fn source_schema(plan: &exact_plan::Plan, names: &[String]) -> Result<exact_plan::Plan, String> {
     use exact_plan::builder::PlanBuilder;
     let mut builder = PlanBuilder::new(plan.kernel_schema_digest, plan.compiler_identity);
     let mut types = plan.types.clone();
@@ -493,28 +493,28 @@ fn source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
     schema.fields = fields;
     schema.list_maxima.clone_from(&plan.list_maxima);
     let mut builder = PlanBuilder::from_plan(schema);
-    let mut sources = plan.sources.iter();
-    let names = exact_core_plan::app_sources(plan);
-    for name in &names {
-        let source = sources
-            .find(|row| plan.str(row.name) == name)
-            .ok_or_else(|| format!("missing source {name}"))?;
-        let args = source
+    for source in &plan.sources {
+        let name = plan.str(source.name);
+        if !names.iter().any(|app| app == name) {
+            continue;
+        }
+        let params: Vec<_> = source
             .params
             .iter()
             .map(|id| plan.source_params[id.0 as usize].ty)
-            .collect::<Vec<_>>();
-        builder.source(name, &args, source.ty);
+            .collect();
+        builder.source(name, &params, source.ty);
     }
-    let schema = builder.finish().map_err(|e| format!("{e:?}"))?;
-    std::fs::create_dir(dir)
-        .and_then(|_| std::fs::write(dir.join("sources.plan"), schema.encode()))
-        .and_then(|_| {
-            std::fs::write(
-                dir.join("sources.json"),
-                serde_json::json!(names).to_string(),
-            )
-        })
+    builder.finish().map_err(|e| format!("{e:?}"))
+}
+
+fn write_source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
+    let names = exact_core_plan::app_sources(plan);
+    let schema = source_schema(plan, &names)?.encode();
+    let names = serde_json::json!(names).to_string();
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(dir.join("sources.plan"), schema))
+        .and_then(|()| std::fs::write(dir.join("sources.json"), names))
         .map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -534,7 +534,7 @@ fn declarations(
         }
         contract::rust_with_options(&plan, &records, &options).and_then(|text| {
             if let Some(dir) = dir {
-                source_files(&plan, dir)?;
+                write_source_files(&plan, dir)?;
             }
             Ok(text)
         })
@@ -555,12 +555,12 @@ fn types(command: &str, args: &[String]) -> ExitCode {
     } else {
         ("app.d.ts", "--check")
     };
-    let suffix = if command == "rust" {
-        " [--source-dir <new dir>]"
+    let more = if command == "rust" {
+        " [--source-dir <dir>]"
     } else {
         ""
     };
-    let usage = format!("usage: contract {command} <file.contract> [-o <{out}>] [{flag}{suffix}]");
+    let usage = format!("usage: contract {command} <file.contract> [-o <{out}>] [{flag}{more}]");
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
     let option = args
         .iter()
