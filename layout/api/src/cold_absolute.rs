@@ -83,6 +83,7 @@ impl AbsoluteParent {
             env: self.env,
             ..Default::default()
         };
+        let is_image = style.leaf_sizing.is_replaced();
         let ends = [(3, 1, cb.x, cb.width), (0, 2, cb.y, cb.height)];
         for (axis, (low, high, origin, extent)) in ends.into_iter().enumerate() {
             match (insets[low], insets[high]) {
@@ -91,7 +92,8 @@ impl AbsoluteParent {
                     let offer = static_entry.static_offer(axis, origin, extent).max(U::ZERO);
                     room[axis] = (offer - margin[low] - margin[high]).max(U::ZERO);
                 }
-                (Some(_), Some(_)) if style.size[axis].is_auto() => {
+                // An image keeps its natural size between two insets (CSS 2 §10.3.8, §10.6.5).
+                (Some(_), Some(_)) if style.size[axis].is_auto() && !is_image => {
                     let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
@@ -101,7 +103,7 @@ impl AbsoluteParent {
         }
         space.available = room.map(Available::Definite);
         Some(AbsoluteBox {
-            shrinks: style.size[0].is_auto() && space.fixed[0].is_none(),
+            shrinks: style.size[0].is_auto() && space.fixed[0].is_none() && !is_image,
             widths: None,
             space,
             room,
@@ -242,7 +244,7 @@ impl ColdContext<'_> {
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !is_simple_leaf(style, source) && !is_absolute_image_of_given_size(style, source) {
+            if !is_simple_leaf(style, source) && !is_simple_absolute_image(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;
@@ -253,8 +255,9 @@ impl ColdContext<'_> {
                     let sizes = measure_leaf_cached(tree, node, source, space.env, known, memos)?;
                     (sizes.0, sizes.1)
                 } else {
-                    // A minimum within the room does not show (CSS 2 §10.3.7).
-                    let room = child.room[0] - edges[0];
+                    // A minimum within the room does not show (CSS 2 §10.3.7), nor does one within
+                    // the box's own least width.
+                    let room = child.room[0].max(used(0, U::ZERO)?.0) - edges[0];
                     measure_leaf_over(tree, node, source, space.env, room, memos)?
                 };
                 let sizes = MinMaxSizes {
@@ -318,21 +321,24 @@ impl ColdContext<'_> {
         if self.recording_obs() {
             let stands = parent.run.1 && in_slot;
             let parent = (parent.node, parent.solver, parent.run.0);
-            // As wide as its room, a box has content that only allows that. Otherwise one of the
-            // two widths is its own.
-            let room = child.room[0];
-            let allows = |w: &MinMaxSizes| w.min_content <= room && room < w.max_content;
-            let allows = child.widths.as_ref().is_some_and(allows);
-            let obs = ColdObs {
-                ineligible: child.shrinks && child.widths.is_none(),
-                intrinsic_sizes: match allows {
-                    true => Some(MinMaxSizes::fixed(room)),
-                    false => child.widths,
-                },
-                max_content_only: child.widths.is_some_and(|w| w.max_content <= room),
-                allows,
-                ..ColdObs::layout(parent, (node, solver, run), fragment)
-            };
+            let mut obs = ColdObs::layout(parent, (node, solver, run), fragment);
+            debug_assert!(child.shrinks || child.widths.is_none());
+            if child.shrinks {
+                match child.widths {
+                    // As wide as its room, a box has content that only allows that. Otherwise one
+                    // of the two widths is its own.
+                    Some(widths) => {
+                        let room = child.room[0];
+                        obs.max_content_only = widths.max_content <= room;
+                        obs.allows = widths.min_content <= room && !obs.max_content_only;
+                        obs.intrinsic_sizes = Some(match obs.allows {
+                            true => MinMaxSizes::fixed(room),
+                            false => widths,
+                        });
+                    }
+                    None => obs.ineligible = true,
+                }
+            }
             // In a narrower place, the same layout can come from the longest word too.
             if !stands || !self.observed(&obs) {
                 self.record_obs(obs);

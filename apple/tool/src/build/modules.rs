@@ -34,6 +34,14 @@ mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "catalogue_remote.rs")]
 mod catalogue;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) use catalogue::device_cargo;
+#[cfg(target_os = "macos")]
+pub use catalogue::inputs::build_environment;
+pub(crate) use catalogue::prepare as prepare_catalogue;
+pub use catalogue::{prepare_host as prebuild_host, HostInputs};
+pub use exact_apple_stamp::plist::xml_escape;
+pub use exact_module_schema::codegen::pascal_slug;
 mod core_archive;
 mod core_product;
 pub mod mac_store;
@@ -72,8 +80,9 @@ pub use drag_files::emit_drag_files;
 pub use exact_apple_stamp::drag_files::{drag_reads, stage_file_reads};
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
-    APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_download, app_http, app_socket, app_upload, http_reader_link, APP_DOWNLOAD_HEADER,
+    APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER, APP_SOCKET_STUB,
+    APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
 pub(crate) mod activities;
@@ -94,12 +103,14 @@ pub use products::{
 mod paths;
 use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};
 pub mod prebuilt;
+use prebuilt::ResidentKind;
 mod publication;
 pub mod reader;
 mod scene_headers;
 mod secrets;
 pub use secrets::{app_secrets, check_secret_owner, keeps_secrets};
 mod session_archive;
+pub use session_archive::prebuild_ibex_carrier;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub use widgets::tools::lower as lower_app_intents;
@@ -107,7 +118,19 @@ pub(crate) mod share_target;
 pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
 mod swift_flags;
+use swift_hooks::swift;
+#[cfg(test)]
+#[path = "../launch_link_tests.rs"]
+mod launch_link_tests;
+#[cfg(test)]
+mod origin_product_tests;
+#[cfg(test)]
+mod origin_tests;
+#[cfg(test)]
+mod prebuilt_reader_tests;
 mod swift_link;
+#[cfg(test)]
+mod tier2_plan_check;
 pub(crate) mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
@@ -128,11 +151,16 @@ pub use swift_hooks::{
     TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
+#[cfg(test)]
+pub(crate) use tier2_plan_check::core_product_tier2_plan_check;
 pub use watch::compile as compile_watch;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
 pub mod streams;
 mod system_colours;
+#[path = "../../../transport/build.rs"]
+mod transport;
+pub use transport::{byte_specimens, carrier_bindings};
 mod vectors;
 pub mod wakelock;

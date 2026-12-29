@@ -2,33 +2,17 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
-use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
-use swift_hooks::swift;
 
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
 
-pub(crate) use catalogue::prepare as prepare_catalogue;
-pub use catalogue::{prepare_host as prebuild_host, HostInputs};
-pub use exact_apple_stamp::plist::xml_escape;
-pub use exact_module_schema::codegen::pascal_slug;
-pub use session_archive::prebuild_ibex_carrier;
-#[cfg(test)]
-mod tier2_plan_check;
-#[cfg(test)]
-pub(crate) use tier2_plan_check::core_product_tier2_plan_check;
-
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-pub(crate) use catalogue::device_cargo;
-#[cfg(target_os = "macos")]
-pub use catalogue::inputs::build_environment;
 pub fn prebuild_resident() -> Result<()> {
     prebuilt::prepare(|_| Ok(())).map(|_| ())
 }
@@ -133,6 +117,7 @@ fn build_at(
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
+    own.config.app_socket = app_socket(app_bytecode.as_deref(), &own.config.data_actor);
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -318,7 +303,7 @@ fn build_at(
         hooks.images = images;
         hooks.image_events = image_events;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
-        let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
+        let accessibility_fixture = hooks.select_fixtures(app, options, is_resident, &mut sources);
         hooks.sdui = selection::sdui(&plan);
         own.config.select_controls(&hooks);
         own.config.bound_path = plan
@@ -335,11 +320,6 @@ fn build_at(
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
-        sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
-        sources.swift(
-            hooks.appearance_acceptance,
-            "tool/tests/appearance/WindowPaint",
-        );
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
         flags.scene_admission = embedded
@@ -351,6 +331,7 @@ fn build_at(
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.enabled |= hooks.sidebar_content;
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
@@ -364,6 +345,9 @@ fn build_at(
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
         let wordmark = images && (reloadable || header_controls.wordmark);
+        own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
+        flags.nav_chrome |= own.config.uikit.title_editor;
+        sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
         flags.nav_chrome |= header_controls.wordmark
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
@@ -396,20 +380,6 @@ fn build_at(
         sources.swift(own.config.uikit.leading_titles, "swift/LeadingTitle");
         let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
         sources.swift(clear_bars, "scroll-edge/ClearBar");
-        sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
-        if hooks.navigation_acceptance {
-            sources.group(
-                "tool/tests/navigation",
-                &[
-                    "Checks",
-                    "HeaderChecks",
-                    "LateScroll",
-                    "ModalRaceSupport",
-                    "NativeCard",
-                ],
-            );
-            sources.swift(development, "tool/tests/navigation/SheetPicker");
-        }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
         let companion =
@@ -420,8 +390,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
+        let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        commands.restart &= !is_resident;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
@@ -430,6 +401,7 @@ fn build_at(
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
+        own.config.restart_session = commands.restart;
         own.config.motion_results = commands.motion_results;
         own.config.reveal_results =
             commands.reveal_results || commands.selection_results || commands.motion_results;
@@ -513,6 +485,7 @@ fn build_at(
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
             hooks.reads_input_rows()
+                || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
@@ -572,7 +545,6 @@ fn build_at(
         sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
-        sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");
         let paragraphs = enabled(selection::inline_paragraphs);
         typography |= paragraphs
             || selection::typography(&plan)
@@ -612,8 +584,14 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json =
-            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json = delivery::record_ios_needs(
+            &bundle,
+            delivery_json,
+            &plan,
+            app_dir,
+            &manifest,
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
@@ -769,6 +747,7 @@ fn build_at(
             app_http,
             app_upload,
             app_download,
+            app_socket: own.config.app_socket,
             account_view: account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
@@ -805,10 +784,7 @@ fn build_at(
             && !own.config.wakelock
             && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
-            && !commands.share
-            && !commands.open_url
-            && !commands.flash
-            && !commands.show_picker
+            && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
@@ -900,6 +876,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
+                    motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,
@@ -953,18 +930,10 @@ fn build_at(
             dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);
             dialogs.emit(&mut create, &mut header, &mut registry, is_resident);
         }
-        sources.swift(
-            hooks.captured_input_acceptance,
-            "tool/tests/list/CapturedChecks",
-        );
         if hooks.list_acceptance {
-            sources.push(root().join("apple/tool/tests/list/ListChecks.swift"));
             fs::write(bundle.join("fixtures.json"), list_fixtures(app_dir)?)
                 .map_err(|e| e.to_string())?;
         }
-        hooks.image_acceptance =
-            images && development && matches!(app, "apple-images" | "apple-image-mount");
-        sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
         hooks.attach_image_sources(&mut sources, own.config.playback.audio);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
@@ -1046,6 +1015,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    number: own.config.uikit.number_field,
                     next: enabled(selection::next_on_pad),
                     prompt_return: hooks.alerts
                         && hooks.alert_default
@@ -1079,8 +1049,6 @@ fn build_at(
             ],
             elapsed_only.then_some(swift(worker_engine, "worker", "session")),
         );
-        hooks.fields_acceptance =
-            development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(
             hooks.field_keys && hooks.key_releases,
@@ -1109,10 +1077,6 @@ fn build_at(
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
         sources.swift(hooks.access_options, "accessibility/AccessOptions");
         hooks.attach_accessibility(&out, &plan, (images, reloadable), &mut sources)?;
-        sources.swift(
-            hooks.image_accessibility_acceptance,
-            "tool/tests/images/MixedChecks",
-        );
         sources.swift(
             hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
@@ -1234,6 +1198,15 @@ fn build_at(
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {
+            if worker_engine || canvas {
+                header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+                let kinds = if canvas {
+                    exact_core_link::kinds(&plan)?.join(" ")
+                } else {
+                    String::new()
+                };
+                registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
+            }
             delivery::link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
@@ -1477,20 +1450,3 @@ fn build_at(
     }
     Ok(result)
 }
-
-#[path = "../../transport/build.rs"]
-mod transport;
-pub use transport::{byte_specimens, carrier_bindings};
-
-#[cfg(test)]
-#[path = "launch_link_tests.rs"]
-mod launch_link_tests;
-
-#[cfg(test)]
-mod origin_tests;
-
-#[cfg(test)]
-mod origin_product_tests;
-
-#[cfg(test)]
-mod prebuilt_reader_tests;

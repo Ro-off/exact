@@ -165,6 +165,9 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if selection::tab_presentation(plan) {
+            return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
+        }
         if selection::accessory_environment(plan) {
             return Err(Failure::check(
                 "Read `tabAccessoryEnvironment` in a standalone UIKit app or omit the field and use an accessory layout that fits both placements.",
@@ -208,6 +211,9 @@ impl Host {
             return Err(Failure::check(
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
+        }
+        if commands.restart {
+            return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
         }
         if commands.motion_results {
             return Err(Failure::check(
@@ -404,6 +410,8 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        hooks.popover_rect = selection::popover_rect(plan);
+        hooks.popover_side = hooks.popover_rect;
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -411,6 +419,7 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
+        let number = hooks.field && selection::number_field(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -434,6 +443,8 @@ impl Host {
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.popover_side, "exact_popover_side"),
+                (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -443,6 +454,7 @@ impl Host {
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
+                (number, "exact_number_field"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -459,6 +471,7 @@ impl Host {
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
+            (hooks.popover_side, &["-Xcc", "-DEXACT_POPOVER_SIDE"]),
         ] {
             if selected {
                 bindings.required_flags.extend(strings(flag));
@@ -496,6 +509,7 @@ impl Host {
         files.swift(hooks.button, "swift/BoxlessControl");
         files.applier_sources(hooks, false);
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.inset_clip, "clip/InsetClip");
@@ -595,6 +609,7 @@ impl Host {
                 selected: Some(carrier),
                 submit,
                 next: selection::next_on_pad(plan),
+                number,
                 completion: selection::field_completion(plan),
                 commands: self.command_drain,
                 autofocus: selection::autofocus(plan),

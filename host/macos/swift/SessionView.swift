@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func refreshSelectionColours<T>(_: T) {}
+
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
 
 func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
@@ -114,7 +116,10 @@ final class SessionView: SessionViewBase {
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
-      if oldValue != isWindowKey { publishWindowPage(self) }
+      if oldValue != isWindowKey {
+        refreshSelectionColours(self)
+        publishWindowPage(self)
+      }
       defaultFocus.offer(self)
     }
   }
@@ -133,7 +138,7 @@ final class SessionView: SessionViewBase {
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
   var applyingScene: Bool { viewportLayout != .ready }
-  private let planData: Data
+  let planData: Data
   let startURL: String
 
   init(
@@ -519,6 +524,11 @@ final class SessionView: SessionViewBase {
       }
       return
     }
+    // A timer may publish even when the following input refuses. Acknowledging clears the error.
+    if macTimedInputs {
+      let error = sessionError()
+      if !error.isEmpty { presentRefusal(error) }
+    }
     // Capture calls published between the first pump and this mailbox drain
     // while the previous scene still owns its views.
     captureMacViewCommands(self)
@@ -621,6 +631,7 @@ final class SessionView: SessionViewBase {
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
   func applyMacHostCommands(_ commands: [(UInt32, UInt32)]) {
+    if restartWindow(self, commands) { return }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
@@ -783,9 +794,7 @@ final class SessionView: SessionViewBase {
       macFocusEvents && macOrderedKeys
       ? shortcutInput.postFocus(session, target, snapshot, wire, related)
       : postAppNativeEvent(session, target, wire, related, snapshot)
-    if posted {
-      take()
-    }
+    if posted || !macCoreOffMain { take() }
   }
 
   private func ownsMacFocus(_ nodeId: UInt32) -> Bool {
@@ -1082,7 +1091,7 @@ final class SessionView: SessionViewBase {
 
   // A worker can accept a post and later drop the edit. Check the displayed target first.
   func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
-    guard let session, let snapshot, let node = snapshot.node(nodeId),
+    guard let snapshot, let node = snapshot.node(nodeId),
       let kind = SceneKind(rawValue: node.kind),
       [.field, .date, .time, .datetimelocal].contains(kind),
       macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags),
@@ -1091,7 +1100,7 @@ final class SessionView: SessionViewBase {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(session, target, value, snapshot) else { return false }
+    guard postAppText(self, target, value, snapshot) else { return false }
     take()
     return true
   }
@@ -1438,3 +1447,5 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
