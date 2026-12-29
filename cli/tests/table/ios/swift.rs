@@ -116,15 +116,6 @@ fn swift_refuses_unsupported_ios_products_without_leaving_output() {
     for (source, extra, reason) in [
         (
             r#"component App:
-  view:
-    svg width=24 height=24 viewBox="0 0 24 24" aria-label="Logo":
-      path d="M12 5v14M5 12h14"
-"#,
-            None,
-            "svg",
-        ),
-        (
-            r#"component App:
   action copy:
     copyText("hello")
   view:
@@ -214,7 +205,7 @@ fn swift_reports_bundle_resources_separately() {
 }
 
 #[test]
-fn swift_selects_appkit_scrolling_for_overflow() {
+fn swift_embeds_vectors_on_both_hosts_and_selects_appkit_scrolling() {
     let files: Files = &[
         ("app.contract", br#"component App:
   view:
@@ -224,13 +215,32 @@ fn swift_selects_appkit_scrolling_for_overflow() {
 "#),
         ("app.json", br#"{"app":{"id":"dev.example.host","name":"Host"},"host":{"macos":{"workerEngine":false}}}"#),
     ];
-    let (response, dir) = run("exact swift macos --out host", files);
-    assert_eq!(response.exit_code, 0, "{:?}", response.findings);
-    let links = std::fs::read_to_string(dir.0.join("host/Links.swift")).unwrap();
-    assert!(links.contains("macosHasScroll: Bool = true"));
-    assert!(!response.result["resources"]["vectors.bin"]
-        .as_str()
-        .unwrap()
-        .is_empty());
-    assert!(!dir.0.join("host/vectors.bin").exists());
+    for target in ["ios", "macos"] {
+        let (response, dir) = run(&format!("exact swift {target} --out host"), files);
+        assert_eq!(response.exit_code, 0, "{:?}", response.findings);
+        if target == "macos" {
+            let links = std::fs::read_to_string(dir.0.join("host/Links.swift")).unwrap();
+            assert!(links.contains("macosHasScroll: Bool = true"));
+        } else {
+            let sources = response.result["sources"].as_array().unwrap();
+            for name in [
+                "/vectors/Host.swift",
+                "/vectors/swift/VectorRecord.swift",
+                "/vectors/swift/VectorView.swift",
+            ] {
+                assert_eq!(
+                    sources
+                        .iter()
+                        .filter(|source| source.as_str().unwrap().ends_with(name))
+                        .count(),
+                    1
+                );
+            }
+        }
+        assert!(!response.result["resources"]["vectors.bin"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+        assert!(!dir.0.join("host/vectors.bin").exists());
+    }
 }

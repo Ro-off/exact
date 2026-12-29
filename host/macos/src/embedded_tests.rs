@@ -111,6 +111,8 @@ fn presenters(app: &std::path::Path) -> (EmbeddedSwift, EmbeddedSwift) {
         ::backdrop:
           background-color="red"
         text "A"
+      svg width=24 height=24 viewBox="0 0 24 24" aria-label="Add":
+        path d="M12 5v14M5 12h14"
 "#,
     )
     .unwrap();
@@ -198,7 +200,7 @@ fn link_host(out: &std::path::Path, swift: &EmbeddedSwift, sdk: &str, target: &s
         .output()
         .unwrap();
     assert!(path.status.success());
-    let source = out.join("Host.swift");
+    let source = out.join("Harness.swift");
     fs::write(&source, host).unwrap();
     let mut command = Command::new("xcrun");
     command
@@ -261,7 +263,7 @@ CLOCK(acknowledge) CLOCK(acknowledge_dialogs) CLOCK(alert_target) CLOCK(back)
 CLOCK(column_rects) CLOCK(create_styled) CLOCK(create_styled_dialogs) CLOCK(deadline)
 CLOCK(dismiss_modal) CLOCK(error) CLOCK(field_edit_queued) CLOCK(fixtures) CLOCK(free)
 CLOCK(install_field_policy) CLOCK(install_field_submit) CLOCK(keyboard_settled)
-CLOCK(live_clock) CLOCK(native) CLOCK(native_decision) CLOCK(navigation_clearance)
+CLOCK(image_sizes) CLOCK(live_clock) CLOCK(native) CLOCK(native_decision) CLOCK(navigation_clearance)
 CLOCK(next_scroll_sample) CLOCK(next_view_geometry) CLOCK(open) CLOCK(present_frames)
 CLOCK(press) CLOCK(reads_native_hierarchy) CLOCK(refuse) CLOCK(resize) CLOCK(resize_native)
 CLOCK(resize_placed) CLOCK(resize_placed_chain) CLOCK(resize_with_insets)
