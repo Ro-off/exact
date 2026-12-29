@@ -476,19 +476,30 @@ pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(),
 
 // A short predicate can cost less than comparing its enclosing list.
 // An ordering can read two long strings unless one operand is numeric.
-fn row_predicate(body: &[u8]) -> bool {
+// Count every read of a nested predicate against the same limit.
+fn row_predicate(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     use Opcode::*;
     let mut numeric = false;
-    instructions(body).enumerate().all(|(at, op)| {
-        let op = op.unwrap().op;
-        let cheap = match op {
+    instructions(plan.code(body)).all(|op| {
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        let op = op.unwrap();
+        let cheap = match op.op {
             LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
             | DropLocal | Jump | JumpIfFalse | Return => true,
             Lt | Gt | Le | Ge => numeric,
+            LoadDerive => {
+                let child = &plan.derives[op.args[0] as usize];
+                child.owner.is_some()
+                    && plan.type_(child.ty).kind == exact_plan::TypeKind::Bool
+                    && row_predicate(plan, child.body, remaining)
+            }
             _ => false,
         };
-        numeric = matches!(op, Number | LoadIndex);
-        at < 64 && cheap
+        numeric = matches!(op.op, Number | LoadIndex);
+        cheap
     })
 }
 
@@ -540,7 +551,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             && !plan.facts.development
             && !plan.facts.test_hooks
             && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
-            && row_predicate(plan.code(d.body));
+            && row_predicate(plan, d.body, &mut 64);
         if trivial_tx || predicate {
             if predicate {
                 finite_writes::finish_derive(plan, id, &mut body, true);

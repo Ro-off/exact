@@ -675,8 +675,14 @@ component App:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
+        let hidden = !available && p.count > 0
+        let showCode = !hidden
+        let choose = first && available
+        let pair = available && available
+        let four = pair && pair
         text (available ? "Available" : "Sold out")
         text (first ? p.label : p.code)
+        text (showCode && choose && four ? "Code" : "Price")
 "#,
     )
     .unwrap();
@@ -685,8 +691,9 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        define(&plan, 0).unwrap();
-        define(&plan, 1).unwrap();
+        for i in 0..7 {
+            define(&plan, i).unwrap();
+        }
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
@@ -695,6 +702,10 @@ const read=(count,hidden)=>d0('p',item(count,hidden));
 if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
+if(!d3('p',item(1,false))||d3('p',item(1,true))) process.exit(4);
+if(!d4('p',item(1,false))||d4('p',item(0,false))) process.exit(5);
+if(!d6('p',item(1,false))||d6('p',item(1,true))) process.exit(6);
+if(deriveCache.size!=={expected}*4+3) process.exit(7);
 "#,
             prelude(&plan),
             runtime(false, false, false),
