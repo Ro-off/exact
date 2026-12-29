@@ -666,6 +666,22 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         b"plan-v1",
     );
 
+    #[cfg(feature = "refusals")]
+    let fail_write = |h| {
+        let path = tmp.path().join("delivery-store/refused.json");
+        let backup = path.with_extension("saved");
+        if path.exists() {
+            fs::rename(&path, &backup).unwrap();
+        }
+        fs::create_dir(&path).unwrap();
+        unsafe { exact_apple_delivery::exact_delivery_transfer_failed(h, 0, true, false) };
+        fs::remove_dir(&path).unwrap();
+        if backup.exists() {
+            fs::rename(backup, path).unwrap();
+        }
+        unsafe { refusal(h, "storage", 0) };
+    };
+
     // 1. Launch embedded -> verify embedded asset -> refuse genuine forged Ed25519 signature -> stage v2 via two-phase streaming.
     unsafe {
         let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
@@ -687,7 +703,15 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         #[cfg(feature = "refusals")]
         {
             refusal(h, "", 0);
-            exact_apple_delivery::exact_delivery_transfer_failed(h, 0, true, false);
+            fail_write(h);
+            assert!(exact_delivery_report_unhealthy(
+                h,
+                b"fault".as_ptr(),
+                5,
+                100,
+                &mut p,
+                &mut n
+            ));
             refusal(h, "storage", 0);
         }
         // W1 seeded refusal: flip one nibble in the 128-hex Ed25519 signature (keeping key_id intact & recomputing timestamp).
@@ -890,7 +914,11 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert!(exact_delivery_mark_first_pixel(h, 1_000));
         assert!(exact_delivery_is_staged(h));
         assert!(exact_delivery_has_boot_attempt(h));
+        #[cfg(feature = "refusals")]
+        fail_write(h);
         assert!(!exact_delivery_reject_launch(h));
+        #[cfg(feature = "refusals")]
+        refusal(h, "storage", 0);
         let why = b"render-fault";
         assert!(exact_delivery_report_unhealthy(
             h,
@@ -902,6 +930,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         ));
         let demoted: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
         assert_eq!(demoted["sequence"], 2);
+        #[cfg(feature = "refusals")]
+        refusal(h, "boot", 4);
 
         // Immediately after demotion, status_json and open_asset must reflect recovered v2!
         assert!(exact_delivery_status(h, &mut p, &mut n));
@@ -930,6 +960,25 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             &mut n
         ));
         assert!(last_error_string(h).contains("stale"));
+        exact_delivery_close(h);
+    }
+
+    #[cfg(feature = "refusals")]
+    unsafe {
+        let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
+        let v5 =
+            serde_json::to_vec(&build_signed_bundle(&keys, 5, base_now + 60, b"plan-v5")).unwrap();
+        assert!(exact_delivery_apply_update(
+            h,
+            v5.as_ptr(),
+            v5.len(),
+            base_now + 60
+        ));
+        exact_delivery_close(h);
+        let h = exact_delivery_open(cfg.as_ptr(), cfg.len());
+        fail_write(h);
+        assert!(exact_delivery_reject_launch(h));
+        refusal(h, "boot", 5);
         exact_delivery_close(h);
     }
 

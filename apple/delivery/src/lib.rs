@@ -29,6 +29,24 @@ struct Refusals {
     unsaved: Option<Option<exact_delivery::Refusal>>,
 }
 
+impl Refusals {
+    fn recover<T>(
+        &mut self,
+        session: &mut HostSession,
+        change: impl FnOnce(&mut HostSession) -> T,
+    ) -> T {
+        #[cfg(feature = "refusals")]
+        let pending = session.boot_id();
+        let result = change(session);
+        // Quarantine can commit even if reopening the fallback fails.
+        #[cfg(feature = "refusals")]
+        if pending.is_some() && session.boot_id() != pending {
+            self.unsaved = None;
+        }
+        result
+    }
+}
+
 /// Session-owned Apple delivery handle with borrowed FFI output and error buffers.
 pub struct AppleDeliveryHost {
     session: Option<HostSession>,
@@ -399,7 +417,11 @@ pub unsafe extern "C" fn exact_delivery_resume(raw: *mut c_void) -> bool {
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_reject_launch(raw: *mut c_void) -> bool {
-    change_session(raw, Reply::Keep, HostSession::reject_launch)
+    let Some(host) = raw.cast::<AppleDeliveryHost>().as_mut() else {
+        return false;
+    };
+    host.perform(|session, refusals| refusals.recover(session, HostSession::reject_launch))
+        .is_some()
 }
 
 /// # Safety
@@ -459,13 +481,8 @@ pub unsafe extern "C" fn exact_delivery_report_unhealthy(
         out_ptr,
         out_len,
         reason,
-        |session, _refusals, reason| {
-            let next = session.report_unhealthy(reason, now_ms);
-            #[cfg(feature = "refusals")]
-            if session.boot_id().is_none() {
-                _refusals.unsaved = None;
-            }
-            let next = next?;
+        |session, refusals, reason| {
+            let next = refusals.recover(session, |s| s.report_unhealthy(reason, now_ms))?;
             Ok(HostSession::active_release_json(next).into_bytes())
         },
     )

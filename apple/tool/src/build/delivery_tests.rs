@@ -997,6 +997,12 @@ component App:
     )
     .unwrap();
     let needs = ios_needs(&after);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities.clear();
+    let error = check_ios_update(None, &after, &update).unwrap_err();
+    assert!(error.contains("update refusal reader"), "{error}");
+    update.linked_capabilities = needs.clone();
+    check_ios_update(None, &after, &update).unwrap();
     assert_ne!(stage(&Names::new(), &after, needs.clone()), "staged");
     assert_eq!(stage(&needs, &after, needs.clone()), "staged");
 }

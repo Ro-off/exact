@@ -434,7 +434,7 @@ pub(super) fn ios_dynamic_recipe(
             host.config.ibex_carrier && host.config.uikit.delivery_check,
             "exact_update_script",
         ),
-        (host.config.uikit.update_refusals, "exact_update_refusals"),
+        (true, "exact_update_refusals"),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),

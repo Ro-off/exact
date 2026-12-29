@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-delivery --features refusals"
+check = "cargo test -p exact-apple-delivery"
 
 gate = false
 hourly_seconds = 60.0

@@ -980,7 +980,8 @@ component App:
     let forged = keys
         .release(3, base + 30, &plan("Forged"))
         .forged(&keys, 3, base + 30);
-    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    let broken = keys.release(5, base + 50, b"a plan that does not decode");
+    let origin = Origin::start(BTreeMap::from([release.blob.clone(), broken.blob.clone()]));
     write_bootstrap(
         dir.path(),
         &keys.root(base),
@@ -1068,7 +1069,7 @@ component App:
         failed.iter().any(|t| t == "Refused incompatible 4"),
         "{failed:?}"
     );
-    origin.serve(keys.release(5, base + 50, &successor).json());
+    origin.serve(broken.json());
     next.press();
     let cleared = next.screen("Check selected after 3");
     assert!(
@@ -1076,6 +1077,14 @@ component App:
         "{cleared:?}"
     );
     journey.stop(&next);
+
+    // Observe recovery before the next automatic check can replace the refusal.
+    let pending = origin.metadata.lock().unwrap();
+    let recovered = journey.launch();
+    let running = recovered.screen("Check checking after 0");
+    assert!(running.iter().any(|t| t == "Refused boot 5"), "{running:?}");
+    drop(pending);
+    journey.stop(&recovered);
 }
 
 #[test]

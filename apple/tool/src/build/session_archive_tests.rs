@@ -189,8 +189,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // The last bit joins only the first 12, so that it does not double the loop.
-    for mask in (1..524288).chain(524288..528384) {
+    // Pair each of the last two bits with the first 12 to bound the loop.
+    for mask in (1..528384).chain(1_048_576..1_052_672) {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -208,7 +208,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
             app_secrets: mask & 524288 != 0,
-            update_refusals: mask & 128 != 0,
+            update_refusals: mask & 1_048_576 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,

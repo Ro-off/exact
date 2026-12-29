@@ -342,7 +342,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(controls)
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
-                .then(|| "host.ios.v1.delivery-refusals".into()),
+                .then(|| DELIVERY_REFUSALS.into()),
         )
         .collect()
 }
@@ -415,6 +415,7 @@ fn file_grants(
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
@@ -525,6 +526,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == DELIVERY_REFUSALS => Err(format!(
+            "The update reads refusedReason or refusedSeq but does not list {name}. Ship a binary with the update refusal reader. {COPY}"
         )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
