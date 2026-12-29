@@ -411,7 +411,12 @@ fn collection<D: Door + 'static>(
             Some(inline) => Some(inline),
             None => {
                 let starts = (carriers.process)(app)?;
-                Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+                Some(carried::for_process(
+                    app,
+                    Ok(starts),
+                    faults,
+                    begun.compile_mode,
+                ))
             }
         }
     };
@@ -938,6 +943,10 @@ impl<D: Door> Carries for Collected<D> {
             }
         }
         Ok(true)
+    }
+
+    fn reread(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
     }
 
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {
