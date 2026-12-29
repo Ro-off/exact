@@ -1318,6 +1318,8 @@ import ExactVectors
             bridge += "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n";
             fs::write(out.join("EmbeddedBridge.h"), bridge)?;
             swift.sources = sources;
+            own.config.catalogue = catalogue;
+            swift.rustflags = own.config.embedded_rustflags();
             swift.defines = selected(
                 swift_link::host_defines(&hooks, &flags)
                     .into_iter()

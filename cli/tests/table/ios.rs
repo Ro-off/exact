@@ -1395,7 +1395,7 @@ component App:
     }
 
     let mac: Files = &[
-        ("app.contract", b"component App:\n  view:\n    input aria-label=\"Title\"\n"),
+        ("app.contract", b"component App:\n  view:\n    column role=\"grid\" aria-rowcount=4:\n      input aria-label=\"Title\"\n"),
         ("app.json", br#"{"app":{"id":"dev.example.host","name":"Host"},"host":{"macos":{"workerEngine":false}}}"#),
     ];
     let (refused, dir) = run("exact swift macos --out host", &mac[..1]);
@@ -1406,6 +1406,19 @@ component App:
     assert!(!dir.0.join("host").exists());
     let (desktop, dir) = run("exact swift macos --out host", mac);
     assert_eq!(desktop.exit_code, 0, "{:?}", desktop.findings);
+    let (mobile, _) = run("exact swift ios --out host", mac);
+    assert_eq!(mobile.exit_code, 0, "{:?}", mobile.findings);
+    for (result, appkit) in [(&desktop.result, true), (&mobile.result, false)] {
+        let flags = result["rustflags"].as_array().unwrap();
+        let has = |name: &str| {
+            flags
+                .chunks_exact(2)
+                .any(|f| f[0] == "--cfg" && f[1] == name)
+        };
+        assert!(has("exact_scene_admission"));
+        assert_eq!(has("exact_access_sets"), appkit);
+        assert_eq!(has("exact_host_appkit"), appkit);
+    }
     let links = dir.0.join("host/Links.swift");
     assert!(links.is_file());
     assert!(desktop.result["sources"]

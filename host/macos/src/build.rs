@@ -231,6 +231,7 @@ pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwi
     write_host_headers(out, &selected, emit_links(&selected), false)?;
     Ok(EmbeddedSwift {
         sources,
+        rustflags: selected.archive_plan.embedded_rustflags(),
         defines: crate::select::swift_conditions(&selected)
             .map(str::to_owned)
             .collect(),

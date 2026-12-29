@@ -2543,7 +2543,7 @@ verb = "swift"
 summary = "Select Swift files for an app that owns its session."
 description = """
 In the app directory, generate the target's headers and Swift glue.
---json lists the Swift sources and compilation conditions for the host to link.
+--json lists Swift sources, defines and matching Rust flags.
 For iOS, pass the SDK directory to include SDK-specific files."""
 handler = "crate::ops::release::swift"
 hosts = ["ios", "macos"]
@@ -2559,10 +2559,11 @@ output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["sources", "defines"],
+  "required": ["sources", "defines", "rustflags"],
   "properties": {
     "sources": { "type": "array", "items": { "type": "string" } },
-    "defines": { "type": "array", "items": { "type": "string" } }
+    "defines": { "type": "array", "items": { "type": "string" } },
+    "rustflags": { "type": "array", "items": { "type": "string" } }
   }
 }
 '''

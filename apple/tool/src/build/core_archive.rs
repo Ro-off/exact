@@ -150,6 +150,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     args
 }
 
+fn scene_options(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
+    cfgs([
+        (plan.uikit.shortcut_rows, "exact_shortcuts"),
+        (plan.uikit.hatches, "exact_hatches"),
+        (plan.field_decorations, "exact_field_decorations"),
+        (plan.playback.audio, "exact_audio"),
+    ])
+}
+
 fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     let mut flags: Vec<&str> = Vec::new();
     let product = plan.product(linked);
@@ -207,6 +216,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         // An update can bring what the app does not have yet.
         let fixed = !(plan.uikit.delivery_check || plan.development || plan.appkit_host);
         flags.extend(["--cfg", SELECTS]);
+        flags.extend(scene_options(plan));
         flags.extend(cfgs([
             (plan.text_root, "exact_text_root"),
             (
@@ -243,10 +253,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.tab_placement, "exact_tab_placement"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
-            (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.uikit.arrangement, "exact_arrangement"),
-            (plan.uikit.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
             (plan.file_cancel, "exact_file_cancel"),
             (plan.file_error, "exact_file_error"),
@@ -260,11 +268,9 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
-            (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
-            (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_level, "exact_audio_level"),
             (
                 plan.playback.audio_reports || plan.playback.drives_video(),
@@ -724,6 +730,15 @@ impl CoreArchivePlan {
     /// hostless measurements that use a different executable profile.
     pub fn product_rustflags(&self) -> Vec<&'static str> {
         rustflags(self, true)
+    }
+
+    /// A host that supplies its session needs the same scene rows as its Swift reader.
+    pub fn embedded_rustflags(&self) -> Vec<&'static str> {
+        let mut flags = Vec::new();
+        catalogue_flags(&mut flags, &self.catalogue, self.images);
+        flags.extend(scene_options(self));
+        flags.extend(plan_cfgs(self));
+        flags
     }
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {

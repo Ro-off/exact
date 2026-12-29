@@ -5588,7 +5588,7 @@ exact swift: Select Swift files for an app that owns its session.
 Usage: exact swift <host> --out <string> [--sdk <string>]
 
 In the app directory, generate the target's headers and Swift glue.
---json lists the Swift sources and compilation conditions for the host to link.
+--json lists Swift sources, defines and matching Rust flags.
 For iOS, pass the SDK directory to include SDK-specific files.
 
 Hosts: ios, macos; it needs one.
@@ -5615,6 +5615,12 @@ Its result, when it passes:
       },
       "type": "array"
     },
+    "rustflags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "sources": {
       "items": {
         "type": "string"
@@ -5624,7 +5630,8 @@ Its result, when it passes:
   },
   "required": [
     "sources",
-    "defines"
+    "defines",
+    "rustflags"
   ],
   "type": "object"
 }

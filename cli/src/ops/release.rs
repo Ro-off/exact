@@ -569,7 +569,7 @@ pub fn swift(request: &Request) -> Outcome {
     };
     match selection {
         Ok(swift) => Outcome::new(
-            json!({"sources": swift.sources, "defines": swift.defines}),
+            json!({"sources": swift.sources, "defines": swift.defines, "rustflags": swift.rustflags}),
             format!(
                 "Selected {} Swift files for {host}. See --json for paths and conditions.",
                 swift.sources.len()

@@ -61,6 +61,8 @@ pub fn embedded_delegate(source: &Path, out: &Path) -> std::result::Result<PathB
 pub struct EmbeddedSwift {
     pub sources: Vec<PathBuf>,
     pub defines: Vec<String>,
+    /// Pass these arguments to rustc for the session that writes this scene.
+    pub rustflags: Vec<&'static str>,
 }
 
 /// Select UIKit presenters without an SDK. This skips SDK-specific sources and
