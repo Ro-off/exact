@@ -92,7 +92,7 @@ impl CoreImageScene {
     pub fn project_live(&self, engine: &CoreEngine) -> Result<Option<scene::Tables>, String> {
         let_or_return!(Some(core_tables) = engine.project_tables()? => Ok(None));
         let (images, vectors) = engine.image_and_vector_rows()?;
-        let tables = exact_core_scene::project_image_tables!(core_tables, scene);
+        let tables = image_tables(core_tables);
         Ok(Some(with_image_rows(tables, images, &vectors, true)))
     }
 
@@ -150,7 +150,7 @@ impl CoreImageScene {
             else {
                 return Ok(None);
             };
-            let tables = shared_tables(core_tables);
+            let tables = exact_core_scene::project_image_tables!(core_tables, scene, borrow);
             let tables = with_image_rows(tables, images, &vectors, accessible);
             (self.producer.inner.walked(tables)?, list_parents)
         };
@@ -237,7 +237,7 @@ impl CoreImageScene {
                 let_or_return!(Some(value) = current.labels.get(&key) => Ok(None));
                 changed.sides.labels.insert(key, value.clone());
             }
-            shared_tables(&changed).sides
+            image_tables(changed).sides
         } else {
             scene::Sides::default()
         };
@@ -246,15 +246,15 @@ impl CoreImageScene {
         producer.publish_delta_in_place(
             &roots,
             &rows,
-            &sides,
+            sides,
             Vec::new(),
             |_, _| {},
-            |tables| {
+            |tables, sides| {
                 for (index, item) in &edits {
                     tables.items[*index].node = item.node;
                 }
-                tables.sides.texts.extend(sides.texts.clone());
-                tables.sides.labels.extend(sides.labels.clone());
+                tables.sides.texts.extend(sides.texts);
+                tables.sides.labels.extend(sides.labels);
             },
         )
     }
@@ -523,8 +523,8 @@ impl exact_apple_session::LifecyclePublisher<CoreEngine> for CoreImageScene {
     }
 }
 
-fn shared_tables(core: &exact_core_scene::Tables) -> scene::Tables {
-    exact_core_scene::project_image_tables!(core, scene, borrow)
+fn image_tables(core: exact_core_scene::Tables) -> scene::Tables {
+    exact_core_scene::project_image_tables!(core, scene)
 }
 
 fn with_image_rows(
