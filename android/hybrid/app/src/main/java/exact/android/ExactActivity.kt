@@ -55,6 +55,9 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     internal val owner = OwnerGate("ExactOwner")
+
+    /** The session's last error, which only [dumpScreen] reads, on the owner's thread. */
+    internal var refusal = ""
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -718,7 +721,7 @@ open class ExactActivity : SourcePictureActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
-        dumpScreen(writer)
+        dumpScreen(writer, args)
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
@@ -988,6 +991,7 @@ open class ExactActivity : SourcePictureActivity() {
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
+            if (SCREEN_DUMP) refusal = err
         }
         val aborted = try {
             Native.takeAbortedHttp(h)

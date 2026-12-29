@@ -1,0 +1,203 @@
+//! `exact press android` over an `adb` that answers as a device does.
+use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// The line of Android 10, then the two that later systems print, with another app beside ours.
+const FRONT: &str = "  mResumedActivity: ActivityRecord{1c7f0 u0 com.example.other/.Main t7}
+  topResumedActivity=ActivityRecord{9a6e51f u0 org.example.my_app/exact.android.ExactActivity t12}
+  ResumedActivity: ActivityRecord{2b2b2b2 u0 org.example.my_app/exact.android.ExactActivity t13}
+";
+
+fn exact(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+    command.current_dir(root);
+    command
+}
+
+fn press(mut command: Command, words: &[&str]) -> Value {
+    let command = command.args(["press", "android"]).args(words).arg("--json");
+    serde_json::from_slice(&command.output().unwrap().stdout).unwrap()
+}
+
+fn assert_refused(reply: &Value, id: &str, why: &str) {
+    let finding = &reply["findings"][0];
+    assert_eq!(finding["id"], id, "{reply}");
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains(why), "{reply}");
+}
+
+#[test]
+fn press_android_runs_an_action_in_the_app_in_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.my-app","name":"Quantity"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Quantity\"\n",
+    );
+    std::fs::create_dir(root.join("platform-tools")).unwrap();
+    // The device's shell splits the line that `adb shell` sends.
+    let adb = "#!/bin/sh\nd=$(dirname \"$0\")/..\n[ \"$1\" = shell ] || exit 9\n[ ! -f \"$d/offline\" ] || { echo 'adb: no devices/emulators found' >&2; exit 1; }\nif [ \"$2\" = 'dumpsys activity activities' ]; then cat \"$d/front\"; exit; fi\neval \"set -- $2\"\nprintf '%s\\n' \"$@\" > \"$d/asked\"\ncat \"$d/answer\"\n";
+    write("platform-tools/adb", adb);
+    let executable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(root.join("platform-tools/adb"), executable).unwrap();
+
+    write("front", FRONT);
+    write("answer", "ACTIVITY x\n    ExactSession: \n  press done\n");
+    let press = |words: &[&str]| {
+        let mut command = exact(root);
+        command.env("ANDROID_HOME", root);
+        press(command, words)
+    };
+    let done = press(&["qty", "--action", r#"It's $HOME "one""#]);
+    assert_eq!(done["verdict"], "pass", "{done}");
+    assert_eq!(
+        done["result"],
+        json!({"package": "org.example.my_app", "through": "platform"})
+    );
+    let asked = || std::fs::read_to_string(root.join("asked")).unwrap();
+    assert_eq!(
+        asked(),
+        "dumpsys\nactivity\n9a6e51f\npress\nqty\nIt's $HOME \"one\"\n"
+    );
+    assert_eq!(press(&["qty"])["verdict"], "pass");
+    assert_eq!(asked(), "dumpsys\nactivity\n9a6e51f\npress\nqty\n");
+
+    let refused = |words: &[&str], id, why| assert_refused(&press(words), id, why);
+    let zero = ["qty", "--action", "Zero"];
+    for (answer, id, why) in [
+        (
+            "  press unoffered\n  press-detail Reset quantity\n  press-detail Break\n",
+            "session.refused",
+            r#""qty" offers no action "Zero". It offers "Reset quantity", "Break""#,
+        ),
+        (
+            "  press unoffered\n",
+            "session.refused",
+            "It offers none now",
+        ),
+        (
+            "  press disabled\n",
+            "session.refused",
+            r#""qty" does not offer "Zero" now, because the button of that action is disabled"#,
+        ),
+        (
+            "  press refused\n  press-detail NonFiniteValue\n",
+            "session.refused",
+            r#""qty" action "Zero" was refused: NonFiniteValue"#,
+        ),
+        ("  press missing\n", "session.no-target", "`qty`"),
+        (
+            "  press hidden\n",
+            "session.refused",
+            "no screen reader reaches",
+        ),
+        (
+            "  element [0,0][9,9] testId=\"qty\" text=\"3\"\n",
+            "session.refused",
+            "Install a development build",
+        ),
+    ] {
+        write("answer", answer);
+        refused(&zero, id, why);
+    }
+    write("front", FRONT.lines().next().unwrap());
+    refused(
+        &zero,
+        "session.not-running",
+        "org.example.my_app is not in front",
+    );
+    write("offline", "");
+    refused(&zero, "session.refused", "no devices/emulators found");
+}
+
+#[test]
+#[ignore = "builds a development APK and runs actions on the Android device that adb selects"]
+fn seeded_android_element_actions_use_the_names_talkback_offers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.exact.elementactions","name":"Element actions"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        include_str!("../fixtures/element-actions.contract"),
+    )
+    .unwrap();
+    let ran = |command: &mut Command| {
+        let output = command.output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let why = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{command:?}\n{text}\n{why}");
+        text
+    };
+    let adb = |line: &[&str]| ran(Command::new("adb").args(line));
+    ran(exact(root).args(["build", "android"]));
+    let apk = root.join(".exact/build/android/app.apk");
+    adb(&["install", "-r", apk.to_str().unwrap()]);
+    let component = "org.exact.elementactions/exact.android.ExactActivity";
+    adb(&["shell", "am", "start", "-W", "-S", "-n", component]);
+
+    let screen = || adb(&["shell", "dumpsys", "activity", "org.exact.elementactions"]);
+    let shows = |text: &str| {
+        let limit = Instant::now() + Duration::from_secs(60);
+        loop {
+            let screen = screen();
+            if screen.contains(text) {
+                return;
+            }
+            assert!(Instant::now() < limit, "no {text} in {screen}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let action = |id: &str, name: &str| press(exact(root), &[id, "--action", name]);
+    let refused = |id: &str, name: &str, why: &str| {
+        assert_refused(&action(id, name), "session.refused", why);
+    };
+    let runs = |id: &str, name: &str, status: &str| {
+        let reply = action(id, name);
+        assert_eq!(reply["verdict"], "pass", "{reply}");
+        shows(&format!(r#"testId="status" text="{status}""#));
+    };
+    shows(r#"text="3::idle""#);
+    assert_eq!(press(exact(root), &["field"])["verdict"], "pass");
+    shows(r#"text="3::editing""#);
+    // The seed is the caption of the button in place of its spoken name.
+    refused(
+        "qty",
+        "Zero",
+        r#""qty" offers no action "Zero". It offers "Reset quantity", "Break""#,
+    );
+    refused("qty", "Break", "NonFiniteValue");
+    let missing = action("missing", "Reset quantity");
+    assert_refused(&missing, "session.no-target", "missing");
+    refused("hidden", "Reset quantity", "no screen reader reaches");
+    runs("qty", "Reset quantity", "1:R:editing");
+    refused(
+        "qty",
+        "Reset quantity",
+        "because the button of that action is disabled",
+    );
+    runs("total", "Add", "1:RB:editing");
+    runs("card", "Delete", "1:RBD:editing");
+
+    assert_eq!(press(exact(root), &["open"])["verdict"], "pass");
+    shows(r#"testId="title" text="Sheet""#);
+    // The page behind the dialog takes nothing.
+    refused("total", "Add", "no screen reader reaches");
+    refused("title", "More", r#"It offers "It's \"more\"""#);
+    let more = action("title", r#"It's "more""#);
+    assert_eq!(more["verdict"], "pass", "{more}");
+    assert_eq!(press(exact(root), &["close"])["verdict"], "pass");
+    shows(r#"testId="status" text="1:RBDB:"#);
+    adb(&["uninstall", "org.exact.elementactions"]);
+}

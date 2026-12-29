@@ -72,11 +72,17 @@ private fun SceneState.offered(id: Int, view: ExactCanvasView): SceneNode? = nod
 internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: SceneNode, view: ExactCanvasView) {
     for (actions in actionsOn(owner)) for (id in actions.buttons) {
         val button = offered(id, view) ?: continue
-        val name = button.label.ifEmpty { StringBuilder().also { descendantText(button, it) }.toString() }
         actions.read[id] = button.generation
-        info.addAction(AccessibilityAction(ELEMENT_ACTION_BASE or id, name))
+        info.addAction(AccessibilityAction(ELEMENT_ACTION_BASE or id, actionName(button)))
     }
 }
+
+private fun SceneState.actionName(button: SceneNode): String =
+    button.label.ifEmpty { StringBuilder().also { descendantText(button, it) }.toString() }
+
+/** Whether [name] is missing from the actions of [owner] because its button is disabled. */
+internal fun SceneState.isActionDisabled(owner: SceneNode, name: String): Boolean =
+    actionsOn(owner).any { actions -> actions.buttons.any { id -> nodes[id]?.let { it.isDisabled && actionName(it) == name } == true } }
 
 /** The button that an action of the element presses now. A screen reader can hold an earlier action. */
 internal fun SceneState.elementActionButton(owner: SceneNode, action: Int, view: ExactCanvasView): SceneNode? {
