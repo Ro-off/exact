@@ -8,6 +8,8 @@ private func syncFoldGestureDrag<T: AnyObject>(_: T, _: AnyObject, height: CGFlo
 private func cancelFoldGestureHeight<T: AnyObject>(_: T, _: UIView, _: CALayer?) {}
 @MainActor @inline(__always)
 private func clearFoldGestureDrag<T: AnyObject>(_: T, _: AnyObject) {}
+@MainActor @inline(__always)
+private func invalidateRoundedClip<T: UIView>(_: T?) {}
 
 extension SessionView {
     func reorderPaintLayer(_ id: UInt32) -> CALayer? { layers[id] }
