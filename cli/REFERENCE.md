@@ -59,7 +59,7 @@ Verbs:
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
-  swift            Select Swift files for an app that owns its session.
+  swift            Select Swift inputs for an app-owned session.
   build            Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
   keys             Create an offline trust root and release keys.
   sign             Sign an approved update manifest offline.
@@ -5583,13 +5583,12 @@ Its result, when it passes:
 ### `swift`
 
 ```text
-exact swift: Select Swift files for an app that owns its session.
+exact swift: Select Swift inputs for an app-owned session.
 
 Usage: exact swift <host> --out <string> [--sdk <string>]
 
-In the app directory, generate the target's headers and Swift glue.
---json lists Swift sources, defines and matching Rust flags.
-For iOS, pass the SDK directory to include SDK-specific files.
+From the app directory, use --json for sources, defines and Rust flags.
+Decode base64 resources to their bundle paths. Pass --sdk for iOS.
 
 Hosts: ios, macos; it needs one.
 Target: none.
@@ -5615,6 +5614,12 @@ Its result, when it passes:
       },
       "type": "array"
     },
+    "resources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
     "rustflags": {
       "items": {
         "type": "string"
@@ -5631,7 +5636,8 @@ Its result, when it passes:
   "required": [
     "sources",
     "defines",
-    "rustflags"
+    "rustflags",
+    "resources"
   ],
   "type": "object"
 }

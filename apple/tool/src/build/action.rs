@@ -59,10 +59,64 @@ pub fn embedded_delegate(source: &Path, out: &Path) -> std::result::Result<PathB
 /// and apple/include directories on the header search path.
 #[derive(Debug, Default)]
 pub struct EmbeddedSwift {
+    /// Bundle files keyed by the path the presenter reads.
+    pub resources: BTreeMap<String, Vec<u8>>,
     pub sources: Vec<PathBuf>,
     pub defines: Vec<String>,
     /// Pass these arguments to rustc for the session that writes this scene.
     pub rustflags: Vec<&'static str>,
+}
+
+impl EmbeddedSwift {
+    pub fn bundle_resources(
+        plan: &exact_plan::Plan,
+        map: Option<&contract::SourceMap>,
+        documents: Vec<(usize, String)>,
+    ) -> std::result::Result<BTreeMap<String, Vec<u8>>, String> {
+        use exact_apple_stamp::drag_files::{drag_reads, needs_drag_reads};
+        let mut files = BTreeMap::new();
+        for (key, body) in documents {
+            files.insert(format!("WebViews/{key}.html"), body.into_bytes());
+        }
+        if needs_drag_reads(plan) {
+            let map = map.ok_or("Use embedded_swift_mapped to check file drag grants.")?;
+            let reads = drag_reads(plan, map)?;
+            files.insert(
+                "ExactDragReads.json".into(),
+                serde_json::to_vec(&reads).map_err(|e| e.to_string())?,
+            );
+        }
+        Ok(files)
+    }
+
+    /// Publish a new directory only after link generation succeeds. Library
+    /// callers can also supply their own build directory with assets in place.
+    pub fn generate<E: From<String>>(
+        out: &Path,
+        build: impl FnOnce(&Path) -> std::result::Result<Self, E>,
+    ) -> std::result::Result<Self, E> {
+        let io = |e: std::io::Error| format!("generate {}: {e}", out.display());
+        let out = std::path::absolute(out).map_err(io)?;
+        if out.is_dir() {
+            return build(&out);
+        }
+        let parent = out
+            .parent()
+            .ok_or_else(|| "Choose a new output directory".to_string())?;
+        fs::create_dir_all(parent).map_err(io)?;
+        let stage = tempfile::tempdir_in(parent).map_err(io)?;
+        let mut inputs = build(stage.path())?;
+        for path in &mut inputs.sources {
+            if let Ok(relative) = path.strip_prefix(stage.path()) {
+                *path = out.join(relative);
+            }
+        }
+        if out.symlink_metadata().is_ok() {
+            return Err(format!("{} already exists", out.display()).into());
+        }
+        fs::rename(stage.path(), &out).map_err(io)?;
+        Ok(inputs)
+    }
 }
 
 /// Select UIKit presenters without an SDK. This skips SDK-specific sources and
@@ -87,22 +141,24 @@ pub fn embedded_swift_for_sdk(
     if !sdk.is_empty() {
         super::paths::sdk_version(sdk)?;
     }
-    let mut swift = EmbeddedSwift::default();
-    build_at(
-        Options::release(false),
-        ("embedded", &app_dir.join("app.contract")),
-        false,
-        false,
-        None,
-        BuildAction::Embed {
-            compiled: Some(Box::new(compiled)),
-            sdk,
-            out,
-            swift: &mut swift,
-        },
-        None,
-    )?;
-    Ok(swift)
+    EmbeddedSwift::generate(out, |out| {
+        let mut swift = EmbeddedSwift::default();
+        build_at(
+            Options::release(false),
+            ("embedded", &app_dir.join("app.contract")),
+            false,
+            false,
+            None,
+            BuildAction::Embed {
+                compiled: Some(Box::new(compiled)),
+                sdk,
+                out,
+                swift: &mut swift,
+            },
+            None,
+        )?;
+        Ok(swift)
+    })
 }
 
 #[test]

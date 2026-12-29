@@ -61,16 +61,7 @@ pub(super) fn admit(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let mut share_code = None;
-    let compiled = if let BuildAction::Embed { compiled, .. } = action {
-        let compiled = *compiled.take().expect("one admission per build");
-        let fix = build_fix(platform);
-        (own.config.uikit.bar_menus, own.packages) =
-            crate::admit::check_product(&compiled, app_dir, false, false, None, Vec::new(), &fix)?;
-        own.configure_plan_providers(&compiled.0, &manifest.json, (false, false, false))?;
-        let bytes = compiled.0.encode();
-        let vectors = own.vector_data(&compiled.0, false, false)?;
-        Some((compiled, bytes, vectors))
-    } else if reference {
+    let compiled = if reference {
         reject_if!(manifest.json.get("controls").is_some() =>
             Failure::check("Remove controls from the reference app or build a standalone app."));
         reject_if!(manifest.json.get("share_target").is_some() =>
@@ -88,10 +79,29 @@ pub(super) fn admit(
             BuildAction::ListSwift(..) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
-        let (mut compiled, selected) =
-            origin::compile_for_build(None, source, target, qualify_origin, |errors| {
-                Failure::compilation_refusals(errors, &fix)
-            })?;
+        let errors = |errors| Failure::compilation_refusals(errors, &fix);
+        let (mut compiled, selected) = if let BuildAction::Embed { compiled, .. } = action {
+            let (plan, map) = *compiled.take().expect("one admission per build");
+            origin::admit_compiled(
+                contract::PortCompiled::Ordinary(plan, map),
+                source,
+                target,
+                qualify_origin,
+                errors,
+            )?
+        } else {
+            origin::compile_for_build(None, source, target, qualify_origin, errors)?
+        };
+        if own.embedded {
+            reject_if!(app_dir.join("delivery.json").is_file() =>
+                Failure::check("Remove delivery.json or build a standalone iOS app with delivery support."));
+            reject_if!(exact_apple_stamp::vectors::needed(&compiled.0) =>
+                Failure::check("Remove svg or build a standalone iOS app with ExactVectors."));
+            reject_if!(clipboard::clipboard_writer(&compiled.0, &manifest.json)? =>
+                Failure::check("Remove copyText, writeText and copyImage or build a standalone iOS app with ExactClipboardAdapter."));
+            reject_if!(manifest.json["renderer"] == "uniform" =>
+                Failure::check("Remove the uniform renderer from app.json. An embedded session needs native text."));
+        }
 
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
@@ -191,6 +201,9 @@ pub(super) fn admit(
         };
         if !tier2_promotions.is_empty() && !own.is_tier2() {
             let diagnostic = selection::format_tier2_promotion_diagnostic(&tier2_promotions);
+            reject_if!(own.embedded => Failure::check(format!(
+                "{diagnostic}. Remove these styles or build a standalone iOS app with Tier-2 text."
+            )));
             if origin.is_some() || has_canvas {
                 let kind = if origin.is_some() { "origin" } else { "Canvas" };
                 refusals.push(format!(

@@ -526,6 +526,7 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// Select the presenters and generate their headers without building a second app.
 pub fn swift(request: &Request) -> Outcome {
+    use base64::{engine::general_purpose::STANDARD, Engine};
     let host = request.host.expect("swift requires an Apple host");
     let app = &request.cwd;
     let out = app.join(request.string("out").expect("swift requires --out"));
@@ -564,17 +565,28 @@ pub fn swift(request: &Request) -> Outcome {
             exact_apple_tool::build::embedded_swift_for_sdk(app, compiled, &out, sdk)
                 .map_err(|e| e.to_string())
         }
-        "macos" => exact_macos::build::embedded_swift(app, &compiled.0, &out),
+        "macos" => {
+            let (mut plan, map) = compiled;
+            exact_macos::admit::select_scroll_views(&mut plan, &map);
+            exact_macos::build::embedded_swift_mapped(app, &plan, Some(&map), &out)
+        }
         _ => unreachable!("the operation table admits only Apple hosts"),
     };
     match selection {
-        Ok(swift) => Outcome::new(
-            json!({"sources": swift.sources, "defines": swift.defines, "rustflags": swift.rustflags}),
-            format!(
-                "Selected {} Swift files for {host}. See --json for paths and conditions.",
-                swift.sources.len()
-            ),
-        ),
+        Ok(swift) => {
+            let resources: serde_json::Map<_, _> = swift
+                .resources
+                .into_iter()
+                .map(|(path, bytes)| (path, json!(STANDARD.encode(bytes))))
+                .collect();
+            Outcome::new(
+                json!({"sources": swift.sources, "defines": swift.defines, "rustflags": swift.rustflags, "resources": resources}),
+                format!(
+                    "Selected {} Swift files for {host}. See --json for paths and conditions.",
+                    swift.sources.len()
+                ),
+            )
+        }
         Err(message) => source_finding(host, message),
     }
 }

@@ -56,11 +56,7 @@ fn build_at(
     let app_dir = source
         .parent()
         .ok_or("app source needs a parent directory")?;
-    let manifest = if embedded {
-        contract::Manifest::default()
-    } else {
-        contract::Manifest::read(app_dir).map_err(Failure::check)?
-    };
+    let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
     let any = manifest
         .updates_use_any_expression("ios")
         .map_err(Failure::check)?;
@@ -288,10 +284,17 @@ fn build_at(
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
-        publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        if let BuildAction::Embed { swift, .. } = &mut action {
+            let documents = reader::uikit_documents(&plan, app_dir).map_err(Failure::check)?;
+            swift.resources = EmbeddedSwift::bundle_resources(&plan, Some(&map), documents)
+                .map_err(Failure::check)?;
+        } else {
+            publication::stage_vectors(&bundle, vector_data.as_deref())?;
+            reader::stage(&plan, app_dir, &bundle)?;
+            stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+        }
         exact_module_schema::local::check_apple_client(&plan, &manifest.json, &identifier)
             .map_err(Failure::check)?;
-        reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
@@ -310,7 +313,6 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
