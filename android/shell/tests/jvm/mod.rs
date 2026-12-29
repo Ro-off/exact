@@ -356,6 +356,12 @@ fn a_shake_reaches_the_game_once_and_the_sensor_rests_otherwise() {
             ),
             ("weak", "SWING = 12", "SWING = 4", "held 1 shakes, not 0"),
             ("peaks", "done = true;", "", "shake held"),
+            (
+                "finite",
+                "if (!Double.isFinite(x + y + z + now)) return false;",
+                "",
+                "with-no-number held 0 shakes, not 1",
+            ),
         ] {
             jvms.spawn(move || refuses(label, rule, seed, reason));
         }

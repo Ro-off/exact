@@ -18,7 +18,7 @@ public class Activity {
     private final Thread main = Thread.currentThread();
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     private final InputManager inputs = new InputManager();
-    private final SensorManager sensors = new SensorManager();
+    public SensorManager sensors = new SensorManager();
     public <T> T getSystemService(Class<T> type) {
         return type.cast(type == SensorManager.class ? sensors : inputs);
     }

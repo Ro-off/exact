@@ -95,17 +95,25 @@ describe('the watcher', () => {
       assert.equal(await asked, answer);
       assert.equal(win.listening(), 1);
     }
+    // Before a binding names a shake, and while the game rests, allow looks for itself and stops.
+    for (const wanted of [false, true]) for (const [sample, answer] of [[[1, 0, 0, 9.8], 'granted'], [[1, null, null, null], 'unavailable'], [[1, 0, null, 9.8], 'unavailable']]) {
+      const { win, handle, active, sent } = watched(); handle.want(wanted); active(!wanted);
+      const asked = handle.allow(); await 0; assert.equal(win.listening(), 1); win.sample(sample);
+      assert.equal(await asked, answer);
+      assert.equal(win.listening(), 0);
+      assert.deepEqual(sent, []);
+    }
     const outside = watched({ permission: async () => { throw Error('no gesture'); } });
     await assert.rejects(outside.handle.allow(), /click handler/);
   });
-  test('a grant that arrives late starts nothing for a game that closed or stopped wanting it', async () => {
+  test('a grant that arrives late leaves nothing reading for a game that closed or stopped wanting it', async () => {
     for (const leave of ['close', 'unbind']) {
       let grant;
       const { win, abort, handle } = watched({ permission: () => new Promise(resolve => { grant = resolve; }) });
       handle.want(true);
       const asked = handle.allow();
       if (leave === 'close') abort.abort(); else handle.want(false);
-      grant('granted');
+      grant('granted'); await 0; await 0; await 0; win.sample([1, 0, 0, 9.8]);
       if (leave === 'close') await assert.rejects(asked, /session closed/); else assert.equal(await asked, 'granted');
       assert.equal(win.listening(), 0);
     }

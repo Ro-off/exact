@@ -60,6 +60,8 @@ final class ExactShake implements SensorEventListener {
             return;
         }
         sensors = activity.getSystemService(SensorManager.class);
+        // A system with no sensor service is a phone with no accelerometer.
+        if (sensors == null) return;
         Sensor accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         if (accelerometer != null && sensors.registerListener(this, accelerometer, PERIOD_US)) {
             reading = new Recognizer();
@@ -92,6 +94,7 @@ final class ExactShake implements SensorEventListener {
 
         /** Takes an acceleration with gravity (m/s²) and its time (ms). */
         boolean sample(double x, double y, double z, double now) {
+            if (!Double.isFinite(x + y + z + now)) return false;
             double[] sample = {x, y, z};
             double step = now - last;
             last = now;

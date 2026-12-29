@@ -41,15 +41,15 @@ export function watch(recognizer, send, signal, active, win = window, doc = docu
   for (const [name, on] of [['focus', true], ['blur', false]]) win.addEventListener(name, () => { front = on; update(); }, { signal });
   doc.addEventListener('visibilitychange', update, { signal });
   signal.addEventListener('abort', update);
-  /** Whether a sample arrives: a browser with no sensor sends an empty one, or none. */
+  /** Whether a sample arrives, wanted or not: a browser with no sensor sends an empty one, or none. */
   const sampling = () => new Promise(resolve => {
-    const found = e => { clearTimeout(timer); win.removeEventListener('devicemotion', found); resolve(Number.isFinite(e?.accelerationIncludingGravity?.x)); };
+    const found = e => { clearTimeout(timer); win.removeEventListener('devicemotion', found); const a = e?.accelerationIncludingGravity; resolve([a?.x, a?.y, a?.z].every(Number.isFinite)); };
     const timer = setTimeout(found, 1000);
     win.addEventListener('devicemotion', found);
     signal.addEventListener('abort', () => found(), { once: true });
   });
   return {
-    update,
+    update, sampling,
     want(value) { wanted = !!value; update(); },
     async allow() {
       const Motion = win.DeviceMotionEvent;
@@ -61,8 +61,6 @@ export function watch(recognizer, send, signal, active, win = window, doc = docu
         refusal = answer === 'granted' ? refusal : 'denied'; // A question put away unanswered.
       }
       if (signal.aborted) throw Error('session closed; fix: open a new game');
-      // Nothing reads the sensor for a game that no longer wants it.
-      if (!wanted || !active()) return 'granted';
       return await sampling() ? 'granted' : refusal;
     },
   };

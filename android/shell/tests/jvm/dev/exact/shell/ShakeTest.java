@@ -120,6 +120,11 @@ public final class ShakeTest {
         activity.runMainCallbacks();
         check(sensors.registrations == 0, "read a missing sensor");
         sensors.missing = false;
+        activity.sensors = null;
+        world.onPause();
+        world.onResume();
+        check(sensors.registrations == 0, "read a sensor with no service");
+        activity.sensors = sensors;
         world.onPause();
         world.onResume();
         play(sensors.listener, 0, shake.size());

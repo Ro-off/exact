@@ -216,7 +216,9 @@ shakeButton.onclick = async () => {
 | `'unavailable'` | The device has no motion sensor, or the page is not secure |
 
 A browser that does not ask also gives an answer, so the same button works
-everywhere. Keep a key or a button for the action, because the player may
+everywhere. So does a button in a settings screen, before a binding names
+`Shake` or while the game is suspended. The answer can take a second, while
+the page looks for a sensor. Keep a key or a button for the action, because the player may
 refuse and most computers have no sensor.
 
 The page reads motion only while a binding names `Shake` and the game is in

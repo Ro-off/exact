@@ -107,7 +107,7 @@ test('one shake presses its control once, and none does while the game is paused
 test('a browser that asks gets its question from a press, once', async () => {
   const html = await game(ROLLS, { shake: true });
   // As Safari does before it has an answer, this page hears no motion.
-  const { page, context } = await opened(html.replace('<body>', '<body><script>addEventListener("devicemotion", event => event.stopImmediatePropagation()); DeviceMotionEvent.requestPermission = async () => { window.asked = (window.asked ?? 0) + navigator.userActivation.isActive; return "denied"; };</script>'));
+  const { page, context } = await opened(html.replace('<body>', '<body><script>addEventListener("devicemotion", event => event.stopImmediatePropagation()); DeviceMotionEvent.requestPermission = async () => { window.asked = (window.asked ?? 0) + navigator.userActivation.isActive; return "denied"; };</script>'), { hasTouch: true });
   await page.getByRole('button', { name: 'Allow shake' }).waitFor();
   expect(await page.evaluate(() => window.asked)).toBeUndefined();
   await page.getByRole('button', { name: 'Allow shake' }).click();
@@ -150,5 +150,21 @@ test('a stage that fails with two pictures waiting leaves one picture by hand, a
     return { asked: window.asked, canvases: document.querySelectorAll('canvas').length, stopped: !!document.querySelector('pre'), box: seen(behind)[0] > seen(behind)[1] * 2, trail: over.getContext('2d').getImageData(10, 4, 1, 1).data[3], score: over.getContext('2d').getImageData(210, 4, 1, 1).data[3] };
   })).toEqual({ asked: 2, canvases: 2, stopped: false, box: true, trail: 0, score: 255 });
   expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('an empty sample does not hold the question back, and its button leaves with a game that failed', async () => {
+  const html = await game(ROLLS.replace('update(s, g) {', "update(s, g) { if (window.broken) throw Error('broken');"), { shake: true });
+  // This page counts its motion listeners.
+  const counted = `<script>window.reading = new Set();
+    for (const [name, act] of [['addEventListener', 'add'], ['removeEventListener', 'delete']]) { const own = window[name]; window[name] = (kind, fn, ...rest) => { if (kind === 'devicemotion') reading[act](fn); own.call(window, kind, fn, ...rest); }; }
+    DeviceMotionEvent.requestPermission = async () => 'granted'; setTimeout(() => dispatchEvent(new DeviceMotionEvent('devicemotion')), 100);</script>`;
+  const { page, context } = await opened(html.replace('<body>', () => `<body>${counted}`), { hasTouch: true });
+  const allow = page.getByRole('button', { name: 'Allow shake' });
+  await allow.waitFor();
+  expect(await page.evaluate(() => window.reading.size)).toBe(1);
+  await page.evaluate(() => { window.broken = true; });
+  await page.locator('pre').waitFor();
+  expect([await allow.count(), await page.evaluate(() => window.reading.size)]).toEqual([0, 0]);
   await context.close();
 });
