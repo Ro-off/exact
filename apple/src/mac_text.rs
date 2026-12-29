@@ -507,4 +507,17 @@ mod tests {
             "evicted paragraph slots must be reused"
         );
     }
+
+    #[test]
+    fn a_returning_list_keeps_labels_that_collide_in_one_bank() {
+        let calls = Rc::new(Cell::new(0));
+        let labels = cached(Box::new(Counter(calls.clone())));
+        for _ in 0..2 {
+            for row in 0..512 {
+                let name = format!("Account {row}");
+                measure_label(&labels, &name, 0, 14., AxisOffer::Definite(140.));
+            }
+        }
+        assert_eq!(calls.get(), 512);
+    }
 }
