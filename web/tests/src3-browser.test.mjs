@@ -8,7 +8,7 @@ const root=resolve(import.meta.dir,'../..'),sleep=ms=>new Promise(r=>setTimeout(
 const canonical=v=>JSON.stringify(v,(_,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
 async function poll(read,want){for(let i=0;i<100;i++){if(canonical(await read())===canonical(want))return;await sleep(10)}expect(await read()).toEqual(want)}
 test('keyed rows reconcile without rescanning or retaining old orders',()=>{
-  const source=readFileSync(resolve(root,'web/src/sources-keyed.js'),'utf8');
+  const source=['cache-equal','sources-keyed'].map(name=>readFileSync(resolve(root,'web/src/'+name+'.js'),'utf8')).join('');
   const ids=[],resources=[{members:[],each:true,entries:()=>ids.map(id=>[id,id]),initial:()=>'',gate:()=>false,args:id=>[id]}];
   const run=Function('resources','forced',source+';return gates')(resources,new Set());
   for(let i=0;i<64;i++){ids.push(i);run();}
@@ -22,6 +22,17 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids.map(String));
   expect(reads).toBeLessThanOrEqual(2*ids.length);
   expect(resources.slice(1).some(row=>row.members)).toBe(false);
+
+  // A turn with the same answers need not read inside a record.
+  let fields=0;
+  const answer=[1];
+  Object.defineProperty(answer,0,{get(){fields++;return 1}});
+  resources[1].value=answer;
+  run();
+  fields=0;
+  run();
+  expect(resources[0].value.at(-1)).toBe(answer);
+  expect(fields).toBe(0);
 });
 
 test('item requests match the runner over native fetch, including retired replies',async()=>{
