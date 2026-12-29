@@ -3,7 +3,7 @@
 //! (see `apps/caltrain`).
 //! `contract types <file.contract> [-o <app.d.ts>] [--check]` — generate TypeScript's
 //! data-source signatures from the same plan tables the executor reads.
-//! `contract rust <file.contract> [-o <shapes.rs>] [--sources]` — Rust shapes
+//! `contract rust <file.contract> [-o <shapes.rs>] [--sources [--source-dir <dir>]]` — Rust shapes
 //! with `Value` conversions and optional typed source dispatch.
 //! `contract verify` searches the app on the runner and checks it against
 //! the Lean semantics when available (`verify.rs`).
@@ -62,7 +62,7 @@ fn usage() -> String {
   contract fmt [--canonical] [--check | --stdout] <file.contract>
   contract fmt --uses <file.contract>
   contract types <file.contract> [-o <app.d.ts>] [--check]
-  contract rust <file.contract> [-o <shapes.rs>] [--sources]
+  contract rust <file.contract> [-o <shapes.rs>] [--sources [--source-dir <dir>]]
   contract test <file.test.contract>
   contract lean <file.contract> [--components] [--name <ident>] [-o <file.lean>]
   {verify}
@@ -474,7 +474,56 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
-fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, String> {
+/// A worker only needs the type table and the calls it can answer. Keep type
+/// IDs stable while interning just the strings used in these tables.
+fn source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
+    use exact_plan::builder::PlanBuilder;
+    let mut builder = PlanBuilder::new(plan.kernel_schema_digest, plan.compiler_identity);
+    let mut types = plan.types.clone();
+    let mut fields = plan.fields.clone();
+    for id in types
+        .iter_mut()
+        .map(|t| &mut t.name)
+        .chain(fields.iter_mut().map(|f| &mut f.name))
+    {
+        *id = builder.str(plan.str(*id));
+    }
+    let mut schema = builder.finish().map_err(|e| format!("{e:?}"))?;
+    schema.types = types;
+    schema.fields = fields;
+    schema.list_maxima.clone_from(&plan.list_maxima);
+    let mut builder = PlanBuilder::from_plan(schema);
+    let mut sources = plan.sources.iter();
+    let names = exact_core_plan::app_sources(plan);
+    for name in &names {
+        let source = sources
+            .find(|row| plan.str(row.name) == name)
+            .ok_or_else(|| format!("missing source {name}"))?;
+        let args = source
+            .params
+            .iter()
+            .map(|id| plan.source_params[id.0 as usize].ty)
+            .collect::<Vec<_>>();
+        builder.source(name, &args, source.ty);
+    }
+    let schema = builder.finish().map_err(|e| format!("{e:?}"))?;
+    std::fs::create_dir(dir)
+        .and_then(|_| std::fs::write(dir.join("sources.plan"), schema.encode()))
+        .and_then(|_| {
+            std::fs::write(
+                dir.join("sources.json"),
+                serde_json::json!(names).to_string(),
+            )
+        })
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+fn declarations(
+    path: &Path,
+    command: &str,
+    sources: bool,
+    dir: Option<&Path>,
+) -> Result<String, String> {
     if command == "rust" {
         let (plan, records) = contract::compile_path_for_rust(path)
             .map_err(|mut all| all.swap_remove(0).to_string())?;
@@ -483,7 +532,12 @@ fn declarations(path: &Path, command: &str, sources: bool) -> Result<String, Str
             options.value_crate = contract::ValueCrate::Plan;
             options.emit_sources = true;
         }
-        contract::rust_with_options(&plan, &records, &options)
+        contract::rust_with_options(&plan, &records, &options).and_then(|text| {
+            if let Some(dir) = dir {
+                source_files(&plan, dir)?;
+            }
+            Ok(text)
+        })
     } else {
         // The union of tokens a binding may name follows the design's `exports` (LLP 1121 D7).
         let (plan, _) = contract::compile_path_all_unchecked(path, false)
@@ -501,12 +555,27 @@ fn types(command: &str, args: &[String]) -> ExitCode {
     } else {
         ("app.d.ts", "--check")
     };
-    let usage = format!("usage: contract {command} <file.contract> [-o <{out}>] [{flag}]");
+    let suffix = if command == "rust" {
+        " [--source-dir <new dir>]"
+    } else {
+        ""
+    };
+    let usage = format!("usage: contract {command} <file.contract> [-o <{out}>] [{flag}{suffix}]");
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
     let option = args
         .iter()
         .position(|&arg| arg == flag)
         .map(|i| args.remove(i));
+    let dir = if option == Some("--sources") {
+        args.windows(2)
+            .position(|pair| pair[0] == "--source-dir" && !pair[1].starts_with('-'))
+            .map(|i| {
+                args.remove(i);
+                Path::new(args.remove(i))
+            })
+    } else {
+        None
+    };
     let (input, output) = match args.as_slice() {
         ["--help" | "-h"] => {
             println!("{usage}");
@@ -532,7 +601,7 @@ fn types(command: &str, args: &[String]) -> ExitCode {
             eprintln!("{}", warning(finding));
         }
     }
-    let text = match declarations(path, command, option == Some("--sources")) {
+    let text = match declarations(path, command, option == Some("--sources"), dir) {
         Ok(text) => text,
         Err(error) => {
             eprintln!("{error}");

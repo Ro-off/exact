@@ -303,7 +303,30 @@ component App:
     for flags in [&["--sources", "--sources"][..], &["--check"]] {
         assert_eq!(rust().args(flags).output().unwrap().status.code(), Some(2));
     }
-    let generated = run(rust().arg("--sources"));
+    let generated = run(rust().args(["--sources", "--source-dir", "worker"]));
+    let schema =
+        exact_plan::Plan::decode(&std::fs::read(dir.join("worker/sources.plan")).unwrap()).unwrap();
+    assert!(schema.nodes.is_empty());
+    assert_eq!(exact_core_plan::app_sources(&schema), ["loadStats"]);
+    assert_eq!(schema.sources[0].ty, plan.sources[0].ty);
+    assert_eq!(schema.source_params, plan.source_params);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("worker/sources.json")).unwrap(),
+        r#"["loadStats"]"#
+    );
+    assert!(!rust()
+        .args(["--sources", "--source-dir", "worker"])
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(
+        rust()
+            .args(["--source-dir", "worker"])
+            .status()
+            .unwrap()
+            .code(),
+        Some(2)
+    );
     // The compiled copy below is what the command prints.
     assert_eq!(generated, include_str!("rust_shapes/sources.rs.txt"));
     dispatches_typed_sources();
