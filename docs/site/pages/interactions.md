@@ -1451,7 +1451,7 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, a list can also scroll sideways and hold only the items near the visible area. Give it a `height` in points and `display="flex"`. `height`, `gap` and `estimated-item-width` take a number or a computed number, and the estimate stands for the width of an item that has not been measured. `keep-mounted`, `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list. `scrollIntoView("shelf", 40, inline="start")` brings the item with the key 40 into view.
+On the web, in standalone iOS apps and in `exact test`, a list can scroll sideways and hold only the items near the visible area. Give it a `height` in points and `display="flex"`. `height`, `gap` and `estimated-item-width` take a number or a computed number, and the estimate stands for the width of an item that has not been measured. `keep-mounted`, `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list. `scrollIntoView("shelf", 40, inline="start")` brings the item with the key 40 into view.
 
 ```contract
 component Shelf:
@@ -1462,7 +1462,7 @@ component Shelf:
           text `Card ${i}`
 ```
 
-The page still holds every item of a list with `scroll-snap-type`, and of one whose items have a percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
+On the web, the page still holds every item of a list with `scroll-snap-type`, and of one whose items have a percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them. In a standalone iOS app, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card to snap even to a card outside the window. macOS, Android, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 

@@ -348,7 +348,10 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && (self.config.list_selection || self.config.list_pins))
+            && !(standalone
+                && (self.config.list_selection
+                    || self.config.list_pins
+                    || self.config.uikit.list_strip))
             && !screen
             && !self.background_tasks
             && !self.config.sounds
@@ -422,6 +425,9 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
+        reject_if!(self.config.uikit.list_strip && (!standalone || origin || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+            "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item".into());
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;

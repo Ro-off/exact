@@ -118,6 +118,7 @@ struct ExactSceneNode {
   var frame: CGRect
   var x: Float { Float(frame.minX) }
   var y: Float { Float(frame.minY) }
+  var width: Float { Float(frame.width) }
   var height: Float { Float(frame.height) }
 }
 enum SceneRole { case none, list }
@@ -270,6 +271,15 @@ struct StyleCornerClipMain {
   }
 
   static func virtualSnap() {
+    var strip = SnapAreas()
+    let horizontal = ExactSceneSnapPort(axes: 1)
+    strip.apply(Revision(snapports: [horizontal], utf8: "1 1 0 -8 2000 104"))
+    let stop = strip.target(
+      1, horizontal, CGPoint(x: 180000, y: 0),
+      range: CGRect(x: 0, y: 0, width: 207602, height: 0),
+      visible: CGRect(x: 0, y: 0, width: 390, height: 96),
+      dragOrigin: CGPoint(x: 156000, y: 0), flick: CGPoint(x: 1, y: 0))
+    check(stop.x == 156104, "a fling skipped the next unmounted card")
     let port = ExactSceneSnapPort(axes: 2)
     let visible = CGRect(x: 0, y: 0, width: 320, height: 200)
     let range = CGRect(x: 0, y: 0, width: 0, height: 19800)

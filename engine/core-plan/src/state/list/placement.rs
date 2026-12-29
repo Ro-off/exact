@@ -302,6 +302,17 @@ impl List {
         let mut follow = self.options.follow_end;
         let mut next = reader.clone();
         window_inputs(&self.site.context, scope, &|_| {}, |scope| {
+            #[cfg(any(not(exact_core_product), exact_list_strip))]
+            if let Some(body) = &reader.width {
+                let width = exact_core_eval::run(body, p, scope)?
+                    .as_number()
+                    .ok_or(Trap::Malformed { pc: 0 })?;
+                let units = width * 64.;
+                if !(1.0..=f64::from(i32::MAX)).contains(&units) {
+                    return Err(Trap::Malformed { pc: 0 });
+                }
+                self.options.estimate = f64::from((units + 0.5) as i32) / 64.;
+            }
             if let Some(body) = &reader.follow {
                 follow = exact_core_eval::run(body, p, scope)?
                     .as_bool()
