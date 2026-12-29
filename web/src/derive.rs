@@ -534,32 +534,36 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
         definition.push_if(joined && frames, "const v=items[0];");
-        let predicate = joined
-            && frames
+        let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
+        let direct = joined
+            && !trivial_tx
+            && !thunk
+            && ops.next().is_some_and(|op| match op.op {
+                Opcode::LoadItem | Opcode::LoadIndex => true,
+                Opcode::LoadDerive => {
+                    page_derive(plan, op.args[0] as usize).is_none()
+                        && !lazy_input(plan, op.args[0] as u32)
+                }
+                _ => false,
+            })
+            && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
+        // A direct projection already computes its value before the cache lookup.
+        // Keep the cache for lists and records so equal results share their identity.
+        let scalar = joined
             && !trivial_tx
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
-            && row_predicate(plan.code(d.body));
-        if trivial_tx || predicate {
-            if predicate {
+            && match plan.type_(d.ty).kind {
+                exact_plan::TypeKind::Bool => direct || frames && row_predicate(plan.code(d.body)),
+                exact_plan::TypeKind::String | exact_plan::TypeKind::Number => direct,
+                _ => false,
+            };
+        if trivial_tx || scalar {
+            if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
             definition.push_str(&format!("return {body};"));
         } else {
-            // A row projection and its negation each depend on just one value.
-            let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
-            let direct = joined
-                && !thunk
-                && ops.next().is_some_and(|op| match op.op {
-                    Opcode::LoadItem | Opcode::LoadIndex => true,
-                    Opcode::LoadDerive => {
-                        page_derive(plan, op.args[0] as usize).is_none()
-                            && !lazy_input(plan, op.args[0] as u32)
-                    }
-                    _ => false,
-                })
-                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
             let deps = if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
