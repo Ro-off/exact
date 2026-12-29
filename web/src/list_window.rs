@@ -1104,6 +1104,13 @@ pub(crate) fn wire_recycling(
     }
     let artwork = crate::projection::nodes::reused_artwork(plan, rows);
     windows.patch("/*list.artwork*/", artwork)?;
+    // An SVG can switch between a symbol and ordinary child rows in one slot.
+    if !artwork.is_empty() {
+        windows.after(
+            "const attrs=row.attrs;",
+            "if(node._symbol!==undefined&&!attrs['data-symbol'])node._symbol=undefined;",
+        )?;
+    }
     if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }

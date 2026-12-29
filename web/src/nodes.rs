@@ -553,6 +553,11 @@ impl LiveRows {
 
     pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
+        // Only published drawings can reach the painter. A session can keep
+        // one fragment per drawing without retaining rows or their handlers.
+        if self.has_artwork() && !shared.has_artwork() {
+            helpers.push_str(include_str!("paint-symbol.js"));
+        }
         if defer_art && self.has_artwork() {
             helpers.push_str(super::props::artwork::METHODS);
         }
@@ -609,7 +614,7 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+const ART: &str = "else if(row.attrs['data-symbol'])$paintSymbol(node,row.attrs['data-symbol']);";
 const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
 
 // Reserve the branch before focus guards and ranges rewrite child traversal.
