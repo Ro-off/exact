@@ -25,20 +25,19 @@ pub(crate) fn describes(platform: Option<&str>) -> bool {
 impl crate::Lowerer<'_> {
     pub(super) fn scene_view<'n>(&self, nodes: &'n [Node]) -> Cow<'n, [Node]> {
         let describes = describes(self.cx.shortcut_platform);
+        let mut view = Cow::Borrowed(nodes);
         if self.cx.native_scene && has_reference(nodes, describes) {
-            let mut view = nodes.to_vec();
             bind(
-                &mut view,
+                view.to_mut(),
                 0,
                 &Place::new(),
                 describes,
                 None,
                 &mut Vec::new(),
             );
-            Cow::Owned(view)
-        } else {
-            Cow::Borrowed(nodes)
         }
+        self.cx.ios_hints.apply(&mut view);
+        view
     }
 
     /// The components of `called` to expand, so that each control has the name it has on the
@@ -175,8 +174,8 @@ struct Calls<'a> {
 /// An element with the ID that a reference names.
 #[derive(Clone)]
 struct Title {
-    /// Its text, or `None` if it has no single one.
     text: Option<Expr>,
+    hint: bool,
     place: Place,
     span: Span,
 }
@@ -320,8 +319,10 @@ fn id_of(e: &Expr) -> String {
 struct Found<'a> {
     /// The elements with each ID.
     titles: BTreeMap<String, Vec<Title>>,
-    /// An interest invoker names a popover in its own component instance.
-    hints: BTreeMap<(u32, String), Title>,
+    /// The ids that an interest invoker can name in its own component.
+    local: BTreeMap<(u32, String), Vec<Title>>,
+    /// A title can read a view binding outside the control's scope.
+    lets: Vec<(&'a str, &'a Expr)>,
     /// The attributes of each element with a reference, whether that is one to a name, whether
     /// a `label` is around the element, its place and its span.
     controls: Vec<(&'a mut Vec<Attr>, bool, bool, Place, Span, u32)>,
@@ -350,7 +351,28 @@ fn bind(
         links: &mut Vec<Link>,
     ) {
         for node in nodes {
+            let hint = describes
+                && matches!(node, Node::Element { attrs, .. } if crate::menu_rows::hint(attrs));
+            let hint_text = hint.then(|| crate::a11y_merge::hint_text(node)).flatten();
             let (tag, attrs, positional, children, instance, span) = match node {
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    found.lets.push((name, value));
+                    let calls = calls.as_deref_mut();
+                    collect(
+                        body, found, in_label, inside, place, describes, calls, links,
+                    );
+                    found.lets.pop();
+                    continue;
+                }
+                Node::WithStyle { body, .. } => {
+                    let calls = calls.as_deref_mut();
+                    collect(
+                        body, found, in_label, inside, place, describes, calls, links,
+                    );
+                    continue;
+                }
                 Node::Element {
                     tag,
                     attrs,
@@ -395,7 +417,9 @@ fn bind(
             let inside = instance;
             let kind = crate::warnings::names::kind(tag, attrs);
             if let Some(id) = attr(attrs, "id").map(id_of) {
-                let text = if kind.is_none()
+                let text = if hint {
+                    hint_text.as_ref().map(flat)
+                } else if kind.is_none()
                     && children.is_empty()
                     && crate::tags::tag(tag).and_then(|t| t.positional)
                         == Some(exact_kernel_style::PropId::Text)
@@ -410,10 +434,27 @@ fn bind(
                 } else {
                     None
                 };
-                let place = place.clone();
-                let title = Title { text, place, span };
-                if describes && attr(attrs, "popover").is_some() {
-                    found.hints.insert((instance, id.clone()), title.clone());
+                let text = text.map(|mut text| {
+                    for &(name, value) in found.lets.iter().rev() {
+                        if free_names(&text).contains(name) {
+                            text = Expr::Let {
+                                name: name.into(),
+                                value: Box::new(value.clone()),
+                                body: Box::new(text),
+                                span,
+                            };
+                        }
+                    }
+                    text
+                });
+                let title = Title {
+                    text,
+                    place: place.clone(),
+                    span,
+                    hint,
+                };
+                if let Some(local) = found.local.get_mut(&(instance, id.clone())) {
+                    local.push(title.clone());
                 }
                 let titles = found.titles.entry(id).or_default();
                 // Two show that the ID is not one element's. More count only for the warning.
@@ -436,12 +477,24 @@ fn bind(
         }
     }
     let mut found = Found::default();
+    if describes {
+        for node in Node::walk(nodes) {
+            if let Node::Element {
+                attrs, instance, ..
+            } = node
+            {
+                if let Some(id) = crate::menu_rows::literal(attrs, "interestfor") {
+                    found.local.entry((*instance, id.into())).or_default();
+                }
+            }
+        }
+    }
     collect(
         nodes, &mut found, false, inside, place, describes, calls, links,
     );
     for (attrs, named, in_label, place, span, instance) in found.controls {
         let mut refer = |from, to, in_label| {
-            let ids = references(attrs, from, &found.titles, &found.hints, instance)?;
+            let ids = references(attrs, from, &found.titles, &found.local, instance)?;
             let link = Link {
                 control: (span, to),
                 place: place.clone(),
@@ -465,18 +518,21 @@ fn references(
     attrs: &[Attr],
     from: &str,
     titles: &BTreeMap<String, Vec<Title>>,
-    hints: &BTreeMap<(u32, String), Title>,
+    local: &BTreeMap<(u32, String), Vec<Title>>,
     instance: u32,
 ) -> Option<Vec<Vec<Title>>> {
     let reference = attr(attrs, from)?;
     let hint = crate::menu_rows::literal(attrs, "interestfor");
     let named = |id: &str| {
         if from == "aria-describedby" && hint == Some(id) {
-            return hints
-                .get(&(instance, id.to_owned()))
-                .cloned()
-                .into_iter()
-                .collect();
+            let choices = local
+                .get(&(instance, id.into()))
+                .map_or(&[][..], Vec::as_slice);
+            // Keep collisions for the repeated-id diagnostic.
+            return match choices {
+                [t] if !t.hint => Vec::new(),
+                _ => choices.to_vec(),
+            };
         }
         titles.get(id).cloned().unwrap_or_default()
     };

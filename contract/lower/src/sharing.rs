@@ -212,9 +212,6 @@ impl Lowerer<'_> {
         let mut passed_bar = false;
         for i in 0..count {
             let (n, svg_limit) = at(i);
-            if self.hint_ids.omitted.contains(&n.span()) {
-                continue;
-            }
             passed_bar |= i > 0 && self.pass_bar(at(i - 1).0);
             match self.place(
                 n, outer.1, parent, arm, next_order, scope, locals, parent_tag,

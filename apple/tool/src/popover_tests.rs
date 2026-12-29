@@ -58,3 +58,42 @@ fn a_button_opener_cannot_mask_an_invalid_popover_command() {
         );
     }
 }
+
+#[test]
+fn interestfor_keeps_only_panels_with_an_explicit_opener() {
+    let source = r#"component App:
+  action open:
+    showPopover("action")
+  view:
+    column:
+      link "Help" href="/help" interestfor="help" aria-describedby="help"
+      text "Read more" id="help" role="tooltip" popover="manual"
+      button "Save" interestfor="save" popovertarget="save" aria-describedby="save"
+      box id="save" role="tooltip" popover="hint":
+        text "Save the draft"
+      button "Show" interestfor="action" press=open
+      column id="action" role="tooltip" popover="manual":
+        text "Details"
+      button "Share" interestfor="share" commandfor="share" command="show-popover"
+      box id="share" role="tooltip" popover="manual":
+        text "Share this page"
+      Toolbar()
+
+component Toolbar:
+  view:
+    row:
+      button "Save" interestfor="save" aria-describedby="save"
+      text "Save a copy" id="save" role="tooltip" popover="manual"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let count = |key| {
+        plan.nodes
+            .iter()
+            .filter(|node| last_prop(&plan, node, key).is_some())
+            .count()
+    };
+    assert_eq!(count(PropId::Popover), 3);
+    assert_eq!(count(PropId::AccessibilityHint), 3);
+    assert_eq!(count(PropId::Interestfor), 0);
+}

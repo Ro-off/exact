@@ -69,7 +69,7 @@ pub(crate) fn component_template(
         .map(|(binding, expr)| (binding.name.clone(), expr))
         .collect();
     let mut view = c.view.clone();
-    let extracted = extract_nodes(&mut view, c.span, None)?;
+    let extracted = extract_nodes(&mut view, c.span, Reading::Label(None))?;
     Ok(extracted.map(|expr| {
         let label = contract_syntax::inline::subst_values(&expr, &derive_map);
         let label = file.bind_data(label, Some(c));
@@ -84,7 +84,7 @@ pub(crate) fn component_template(
 /// Mark passive text/accessible leaves inside a compiled-once component view as
 /// `aria-hidden="true"` when lowering its `a11y_merged` variant (`LLP 1243.002` D4).
 pub(crate) fn mark_merged_view(nodes: &mut [Node], span: Span) -> Result<(), LowerError> {
-    let _ = extract_nodes(nodes, span, None)?;
+    let _ = extract_nodes(nodes, span, Reading::Label(None))?;
     Ok(())
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn one_stop(attrs: &mut Vec<Attr>, children: &mut [Node], span: Span)
     if operated || named || role.is_some() && !grouped {
         return;
     }
-    let Ok(Some(value)) = extract_nodes(children, span, None) else {
+    let Ok(Some(value)) = extract_nodes(children, span, Reading::Label(None)) else {
         return;
     };
     let mut imply = |name: &str, value| {
@@ -168,7 +168,7 @@ fn walk_nodes(
                 if let Some(names) = literal(attrs, "aria-details") {
                     mark_details(children, names, *instance);
                 }
-                match extract_nodes(children, *span, templates) {
+                match extract_nodes(children, *span, Reading::Label(templates)) {
                     Ok(Some(label_expr)) => {
                         attrs.push(Attr {
                             name: "aria-label".into(),
@@ -238,47 +238,65 @@ pub(crate) fn details(attr: &Attr, native_scene: bool) -> Option<Option<Attr>> {
     })
 }
 
+/// Hints keep the spacing of inline runs and separate paragraphs with a space.
+/// A merged label pauses between its parts.
+#[derive(Clone, Copy)]
+enum Reading<'a> {
+    Label(Option<&'a BTreeMap<String, Option<Expr>>>),
+    Blocks,
+    Runs,
+}
+
+impl<'a> Reading<'a> {
+    fn template(self, name: &str) -> Option<&'a Option<Expr>> {
+        match self {
+            Self::Label(Some(map)) => map.get(name),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn hint_text(node: &Node) -> Option<Expr> {
+    extract_node(&mut node.clone(), Reading::Blocks)
+        .ok()
+        .flatten()
+}
+
 /// Extract a merged label expression from `nodes` (returning `Ok(None)` when subtree yields no text),
 /// marking merged passive leaves `aria-hidden="true"`.
 fn extract_nodes(
     nodes: &mut [Node],
     span: Span,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
+    reading: Reading<'_>,
 ) -> Result<Option<Expr>, LowerError> {
     let mut parts: Vec<Expr> = Vec::new();
     for node in nodes {
-        if let Some(part) = extract_node(node, templates)? {
+        if let Some(part) = extract_node(node, reading)? {
             parts.push(part);
         }
     }
-    Ok(join_parts(parts, span))
+    Ok(join_parts(parts, span, reading))
 }
 
 /// Views nest hundreds of levels deep and each level is on the stack, so every arm that holds
 /// expressions has a function of its own.
-fn extract_node(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_node(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     match node {
-        Node::Element { .. } => extract_element(node, templates),
-        Node::When { .. } => extract_when(node, templates),
-        Node::Match { .. } => extract_match(node, templates),
-        Node::MatchArms { .. } => extract_match_arms(node, templates),
-        Node::Let { .. } => extract_let(node, templates),
-        Node::Use { .. } => extract_use(node, templates),
+        Node::Element { .. } => extract_element(node, reading),
+        Node::When { .. } => extract_when(node, reading),
+        Node::Match { .. } => extract_match(node, reading),
+        Node::MatchArms { .. } => extract_match_arms(node, reading),
+        Node::Let { .. } => extract_let(node, reading),
+        Node::Use { .. } => extract_use(node, reading),
         Node::Each { .. } => refuse_each(node),
         Node::WithStyle { body, span, .. } | Node::Section { body, span, .. } => {
-            extract_nodes(body, *span, templates)
+            extract_nodes(body, *span, reading)
         }
         Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => Ok(None),
     }
 }
 
-fn extract_element(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_element(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::Element {
         tag,
         positional,
@@ -290,7 +308,22 @@ fn extract_element(
     else {
         unreachable!("called for an element");
     };
-    let visibility = a11y_visibility(attrs);
+    let mut visibility = a11y_visibility(attrs);
+    if !matches!(reading, Reading::Label(_)) {
+        if let Some(a) = attrs.iter().rfind(|a| a.name == "opacity") {
+            let shown = match untyped(&a.value) {
+                Expr::Number(n, _) if *n <= 0. => A11yVisibility::Hidden,
+                Expr::Number(..) => A11yVisibility::Visible,
+                value => A11yVisibility::Conditional(Expr::Binary(
+                    BinOp::Gt,
+                    Box::new(value.clone()),
+                    Box::new(Expr::Number(0., a.span)),
+                    a.span,
+                )),
+            };
+            visibility = combine_visibility(visibility, shown, *span);
+        }
+    }
     let details = attrs.iter().any(|a| a.name == MERGED_DETAILS);
     if details || matches!(visibility, A11yVisibility::Hidden) {
         return Ok(None);
@@ -304,11 +337,15 @@ fn extract_element(
         return Ok(Some(while_shown(label, visibility, *span)));
     }
     let is_text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
+    let reading = match (reading, is_text) {
+        (Reading::Blocks, true) => Reading::Runs,
+        _ => reading,
+    };
     let inner = if interactive && !is_text {
         // Interactive descendants stay accessible; read their text without hiding them.
-        extract_nodes_readonly(children, *span, templates)?
+        extract_nodes_readonly(children, *span, reading)?
     } else {
-        extract_nodes(children, *span, templates)?
+        extract_nodes(children, *span, reading)?
     };
     if !is_text {
         return Ok(inner.map(|text| while_shown(text, visibility, *span)));
@@ -319,7 +356,8 @@ fn extract_element(
     if !interactive {
         mark_aria_hidden(attrs, children, *span);
     }
-    let text = join_text(positional, inner, *span);
+    let own = positional.iter().map(|p| as_string_expr(p, *span));
+    let text = join_parts(own.chain(inner).collect(), *span, reading);
     Ok(text.map(|text| while_shown(text, visibility, *span)))
 }
 
@@ -328,11 +366,6 @@ fn own_label(attrs: &[Attr]) -> Option<Expr> {
         .iter()
         .find(|a| a.name == "aria-label" || a.name == "alt")
         .map(|a| a.value.clone())
-}
-
-fn join_text(positional: &[Expr], inner: Option<Expr>, span: Span) -> Option<Expr> {
-    let own = positional.iter().map(|p| as_string_expr(p, span));
-    join_parts(own.chain(inner).collect(), span)
 }
 
 /// The text of an element, empty while an expression hides the element.
@@ -349,10 +382,7 @@ fn either(cond: Expr, then: Option<Expr>, otherwise: Option<Expr>, span: Span) -
     Expr::Ternary(Box::new(cond), text(then), text(otherwise), span)
 }
 
-fn extract_when(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_when(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::When {
         cond,
         then,
@@ -363,18 +393,15 @@ fn extract_when(
     else {
         unreachable!("called for `if`");
     };
-    let then = extract_nodes(then, *span, templates)?;
-    let otherwise = extract_nodes(otherwise, *span, templates)?;
+    let then = extract_nodes(then, *span, reading)?;
+    let otherwise = extract_nodes(otherwise, *span, reading)?;
     if then.is_none() && otherwise.is_none() {
         return Ok(None);
     }
     Ok(Some(either(cond.clone(), then, otherwise, *span)))
 }
 
-fn extract_match(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_match(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::Match {
         subject,
         some,
@@ -385,8 +412,8 @@ fn extract_match(
     else {
         unreachable!("called for an optional match");
     };
-    let s = extract_nodes(&mut some.1, *span, templates)?;
-    let n = extract_nodes(none, *span, templates)?;
+    let s = extract_nodes(&mut some.1, *span, reading)?;
+    let n = extract_nodes(none, *span, reading)?;
     match (s, n) {
         (None, None) => Ok(None),
         (s, n) => Ok(Some(Expr::Match {
@@ -399,10 +426,7 @@ fn extract_match(
     }
 }
 
-fn extract_match_arms(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_match_arms(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::MatchArms {
         subject,
         outcome,
@@ -416,7 +440,7 @@ fn extract_match_arms(
     let mut any = false;
     let mut expr_arms = Vec::with_capacity(arms.len());
     for arm in arms.iter_mut() {
-        let extracted = extract_nodes(&mut arm.body, arm.span, templates)?;
+        let extracted = extract_nodes(&mut arm.body, arm.span, reading)?;
         if extracted.is_some() {
             any = true;
         }
@@ -437,10 +461,7 @@ fn extract_match_arms(
     }))
 }
 
-fn extract_let(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_let(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::Let {
         name,
         value,
@@ -450,7 +471,7 @@ fn extract_let(
     else {
         unreachable!("called for `let`");
     };
-    let Some(inner) = extract_nodes(body, *span, templates)? else {
+    let Some(inner) = extract_nodes(body, *span, reading)? else {
         return Ok(None);
     };
     Ok(Some(Expr::Let {
@@ -461,10 +482,7 @@ fn extract_let(
     }))
 }
 
-fn extract_use(
-    node: &mut Node,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
-) -> Result<Option<Expr>, LowerError> {
+fn extract_use(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::Use {
         name,
         args,
@@ -474,18 +492,18 @@ fn extract_use(
     else {
         unreachable!("called for a component");
     };
-    if let Some(Some(tmpl)) = templates.and_then(|map| map.get(name.as_str())) {
+    if let Some(Some(tmpl)) = reading.template(name) {
         let arg_map: BTreeMap<String, Expr> = args
             .iter()
             .map(|a| (a.name.clone(), a.value.clone()))
             .collect();
         let substituted = contract_syntax::inline::subst_values(tmpl, &arg_map);
-        if let Some(child_expr) = extract_nodes(children, *span, templates)? {
-            return Ok(join_parts(vec![substituted, child_expr], *span));
+        if let Some(child_expr) = extract_nodes(children, *span, reading)? {
+            return Ok(join_parts(vec![substituted, child_expr], *span, reading));
         }
         return Ok(Some(substituted));
     }
-    extract_nodes(children, *span, templates)
+    extract_nodes(children, *span, reading)
 }
 
 fn refuse_each(node: &Node) -> Result<Option<Expr>, LowerError> {
@@ -501,10 +519,10 @@ fn refuse_each(node: &Node) -> Result<Option<Expr>, LowerError> {
 fn extract_nodes_readonly(
     nodes: &mut [Node],
     span: Span,
-    templates: Option<&BTreeMap<String, Option<Expr>>>,
+    reading: Reading<'_>,
 ) -> Result<Option<Expr>, LowerError> {
     let mut cloned = nodes.to_vec();
-    extract_nodes(&mut cloned, span, templates)
+    extract_nodes(&mut cloned, span, reading)
 }
 
 #[derive(Clone)]
@@ -604,14 +622,19 @@ pub(super) fn as_string_expr(e: &Expr, span: Span) -> Expr {
     }
 }
 
-/// Join non-empty segments with `", "`, eliding separators around dynamically empty branches (`P1`).
-fn join_parts(parts: Vec<Expr>, span: Span) -> Option<Expr> {
+/// Elide separators around dynamically empty branches.
+fn join_parts(parts: Vec<Expr>, span: Span, reading: Reading<'_>) -> Option<Expr> {
+    let separator = match reading {
+        Reading::Label(_) => ", ",
+        Reading::Blocks => " ",
+        Reading::Runs => "",
+    };
     let mut iter = parts
         .into_iter()
         .filter(|e| !matches!(e, Expr::Str(s, _) if s.is_empty()));
     let mut acc = iter.next()?;
     for next in iter {
-        acc = join_two(acc, next, ", ", span);
+        acc = join_two(acc, next, separator, span);
     }
     Some(acc)
 }

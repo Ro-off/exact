@@ -216,7 +216,9 @@ component App:
 
 Android shows the text in a system tooltip beside the button on mouse hover or a long press. The tooltip stays for a moment after the finger lifts. If a long press already opens a menu or runs a gesture, hover still shows the hint. A tap runs the action. Android uses the system delay and ignores `web_tooltips`. Use text alone for a hint shared with Android or Windows. Android skips text hidden by `display="none"` or `opacity=0`. Put a context menu on the button or link, outside the hint.
 
-On iOS and iPadOS, keep both attributes. `aria-describedby` gives VoiceOver the row’s text as the control’s accessibility hint. A tap runs the action. UIKit draws no hint, even with an iPad pointer, and ignores `web_tooltips`.
+Keep both attributes on iPhone and iPad. `aria-describedby` gives VoiceOver the row’s text as the control’s accessibility hint. UIKit draws no tooltip, even with an iPad pointer, and ignores `web_tooltips`. A tap still runs the action. If a button or action also opens the popover explicitly, UIKit keeps it as a panel. A `hint` panel dismisses automatically and a `manual` panel stays open until you close it.
+
+On iOS, macOS and Android, the description follows changes to the text inside a box or row. Separate text elements contribute a space between them. Inline runs keep the spacing you write. Give a hint visible text or an `aria-label`. If a branch in the hint uses a component with its own state or mutation, move that declaration outside the hint and pass the value in. Otherwise iOS would omit the branch that owns it.
 
 On the web and desktop, hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. Pressing the button with Enter or Space cancels the delay or closes the hint and runs the usual action. Touch does not start a hover timer.
 
