@@ -950,11 +950,7 @@ component App:
     };
     let nonreader = source.replace(query, "true");
     preflight(&nonreader).unwrap();
-    let err = preflight(source).unwrap_err().to_string();
-    assert!(
-        err.contains("splitCollapsed") && err.contains("standalone"),
-        "{err}"
-    );
+    preflight(source).unwrap();
     let plain = contract::compile(&nonreader).unwrap();
     let reader = contract::compile(source).unwrap();
     let plan = Plan::decode(&reader.encode()).unwrap();
@@ -1077,4 +1073,32 @@ fn embedded_host_refuses_tab_accessory_environment() {
         error.to_string().contains("tabAccessoryEnvironment"),
         "{error}"
     );
+}
+
+#[test]
+fn visible_keys_keep_the_worker_without_native_scroll_samples() {
+    let plan = contract::compile(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=100 estimated-item-height=40:
+      for n in range(100) key=n:
+        text n.toString()
+"#,
+    )
+    .unwrap();
+    let hooks = SwiftHooks {
+        row_recycle: true,
+        text_styles: true,
+        scroll: true,
+        owner: owner_policy(&plan),
+        ..Default::default()
+    };
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    assert!(!hooks.owner.scroll_geometry);
+    assert!(!out.contains("exact_session_update_scroll_geometry("));
+    assert!(hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false));
 }
