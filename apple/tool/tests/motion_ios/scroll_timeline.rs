@@ -27,7 +27,7 @@ pub(super) fn checks() -> String {
     let scope = encode(
         &[],
         WireTimeline {
-            scope: vec![1, 2],
+            scope: vec![1, 2, 12],
             ..Default::default()
         },
     );
@@ -38,23 +38,25 @@ pub(super) fn checks() -> String {
         range: [0., 16.],
         ..Default::default()
     };
-    let card = |code: u8, inset| {
+    let card = |start: u8, end: u8, range, inset| {
         let timeline = WireTimeline {
-            view: (code == 0).then_some(exact_scene::motion::WireViewSource {
+            view: (start == 0).then_some(exact_scene::motion::WireViewSource {
                 name: 12,
                 horizontal: true,
                 percent_mask: 1,
                 inset,
             }),
             consumer: 12,
-            range: [0., 100.],
-            percent_mask: 3 | code << 2 | code << 5,
+            range,
+            percent_mask: 3 | start << 2 | end << 5,
             ..Default::default()
         };
         encode(&[fade.clone()], timeline)
     };
-    let ranges = [0, 1, 2, 3].map(|code| card(code, [0., 0.]));
-    let inset = card(0, [10., 40.]);
+    let ranges = [0, 1, 2, 3].map(|code| card(code, code, [0., 100.], [0., 0.]));
+    let inset = card(0, 0, [0., 100.], [10., 40.]);
+    let crossing = [4, 5].map(|code| card(code, code, [0., 100.], [0., 0.]));
+    let mixed = card(2, 3, [50., 50.], [0., 0.]);
     let food = encode(&[fade.clone()], range.clone());
     let mut responsive = fade.clone();
     responsive.stops[0].opacity = None;
@@ -304,15 +306,13 @@ pub(super) fn checks() -> String {
       let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
       strip.contentInsetAdjustmentBehavior = .never
       strip.contentSize = CGSize(width: 600, height: 100)
-      strip.tag = 11
-      root.views[11] = strip
-      root.addSubview(strip)
+      install(11, strip, -1, {scope:?})
       tree.nodes[11] = ExactSceneNode(node: 11, generation: 1, width: 200, height: 100)
       for (i, wire) in {ranges:?}.enumerated() {{
         install(UInt32(i + 12), UILabel(), i == 0 ? 11 : 12, wire)
       }}
       tree.nodes[12]?.x = 300
-      root.syncMotionApply([12, 13, 14, 15])
+      root.syncMotionApply([11, 12, 13, 14, 15])
       MotionHost.attached(to: root)!.reduceMotionOverride = false
       root.refreshMotionAppearance()
       // Chromium, in cover, contain, entry and exit order. The subject also translates.
@@ -337,6 +337,20 @@ pub(super) fn checks() -> String {
       tree.nodes[12]?.x = 350
       root.syncMotionApply([12])
       sampleRanges(450, [5/6, 1, 1, 0.5])
+      tree.nodes[12]?.x = 50
+      root.syncMotionApply([12])
+      sampleRanges(-50, [0.5, 0.5, 1, 0])
+      // A wider card crosses each edge over its full width. Its sibling
+      // follows the interval from entry 50% to exit 50% through the scope.
+      tree.keyframeWires[13] = Array({crossing:?}[0].utf8)
+      tree.keyframeWires[14] = Array({crossing:?}[1].utf8)
+      tree.keyframeWires[15] = Array({mixed:?}.utf8)
+      tree.parents[15] = 11
+      tree.nodes[12]?.x = 100
+      tree.nodes[12]?.width = 300
+      root.syncMotionApply([12, 13, 14, 15])
+      sampleRanges(100, [0.4, 2/3, 0, 1/3])
+      sampleRanges(200, [0.6, 1, 1/3, 2/3])
       MotionHost.detach(from: root)
     }}
     do {{
