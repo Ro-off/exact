@@ -1035,6 +1035,9 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            if a.name == "interestfor" && self.cx.shortcut_platform == Some("ios") {
+                continue;
+            }
             let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,

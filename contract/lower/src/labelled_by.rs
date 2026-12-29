@@ -320,9 +320,11 @@ fn id_of(e: &Expr) -> String {
 struct Found<'a> {
     /// The elements with each ID.
     titles: BTreeMap<String, Vec<Title>>,
+    /// An interest invoker names a popover in its own component instance.
+    hints: BTreeMap<(u32, String), Title>,
     /// The attributes of each element with a reference, whether that is one to a name, whether
     /// a `label` is around the element, its place and its span.
-    controls: Vec<(&'a mut Vec<Attr>, bool, bool, Place, Span)>,
+    controls: Vec<(&'a mut Vec<Attr>, bool, bool, Place, Span, u32)>,
 }
 
 // A branch or repeated row has its own locals and copies of the IDs. Collect
@@ -409,16 +411,22 @@ fn bind(
                     None
                 };
                 let place = place.clone();
+                let title = Title { text, place, span };
+                if describes && attr(attrs, "popover").is_some() {
+                    found.hints.insert((instance, id.clone()), title.clone());
+                }
                 let titles = found.titles.entry(id).or_default();
                 // Two show that the ID is not one element's. More count only for the warning.
                 if titles.len() < 2 || titles.iter().all(|title| title.span != span) {
-                    titles.push(Title { text, place, span });
+                    titles.push(title);
                 }
             }
             let named = kind.is_some() && attr(attrs, "aria-labelledby").is_some();
             if named || describes && attr(attrs, "aria-describedby").is_some() {
                 let place = place.clone();
-                found.controls.push((attrs, named, in_label, place, span));
+                found
+                    .controls
+                    .push((attrs, named, in_label, place, span, instance));
             }
             let in_label = in_label || tag == "label";
             let calls = calls.as_deref_mut();
@@ -431,9 +439,9 @@ fn bind(
     collect(
         nodes, &mut found, false, inside, place, describes, calls, links,
     );
-    for (attrs, named, in_label, place, span) in found.controls {
+    for (attrs, named, in_label, place, span, instance) in found.controls {
         let mut refer = |from, to, in_label| {
-            let ids = references(attrs, from, &found.titles)?;
+            let ids = references(attrs, from, &found.titles, &found.hints, instance)?;
             let link = Link {
                 control: (span, to),
                 place: place.clone(),
@@ -457,9 +465,21 @@ fn references(
     attrs: &[Attr],
     from: &str,
     titles: &BTreeMap<String, Vec<Title>>,
+    hints: &BTreeMap<(u32, String), Title>,
+    instance: u32,
 ) -> Option<Vec<Vec<Title>>> {
     let reference = attr(attrs, from)?;
-    let named = |id: &str| titles.get(id).cloned().unwrap_or_default();
+    let hint = crate::menu_rows::literal(attrs, "interestfor");
+    let named = |id: &str| {
+        if from == "aria-describedby" && hint == Some(id) {
+            return hints
+                .get(&(instance, id.to_owned()))
+                .cloned()
+                .into_iter()
+                .collect();
+        }
+        titles.get(id).cloned().unwrap_or_default()
+    };
     Some(match untyped(reference) {
         Expr::Str(ids, _) => (ids.split_ascii_whitespace()).map(named).collect(),
         _ => vec![named(&id_of(reference))],

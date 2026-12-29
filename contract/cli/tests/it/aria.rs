@@ -643,3 +643,55 @@ fn omitted_widget_values_leave_the_snapshot_journal_clear() {
         r.journal().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn ios_interestfor_leaves_the_row_description_and_press_on_the_button() {
+    let source = r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label testId=label press=save interestfor="tip" aria-describedby="tip"
+          text ((saved ? "Saved " : "Save ") + label) id="tip" testId="hint" role="tooltip" popover="hint"
+      Help(label="File")
+      Help(label="Edit")
+      Help(label="View")
+
+component Help(label: string):
+  view:
+    row:
+      button label testId=label interestfor="tip" aria-describedby="tip"
+      text ("Help " + label) id="tip" testId="hint" role="tooltip" popover="hint"
+"#;
+    let path = std::path::Path::new("hint.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.to_owned());
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) =
+        session.check_target(path, Some("ios"), &mut Default::default())
+    else {
+        panic!("iOS refused the hint");
+    };
+    let mut r = run(plan);
+    for label in ["File", "Edit", "View"] {
+        assert_eq!(
+            prop(&r, label, PropId::AccessibilityHint),
+            Some(format!("Help {label}"))
+        );
+    }
+    for verb in ["Save", "Saved"] {
+        assert!(r.kernel().find_by_test_id("hint").is_empty());
+        for label in ["Draft", "Report"] {
+            assert_eq!(
+                prop(&r, label, PropId::AccessibilityHint),
+                Some(format!("{verb} {label}"))
+            );
+            assert_eq!(prop(&r, label, PropId::Interestfor), None);
+        }
+        if verb == "Save" {
+            r.dispatch(view_of(&r, "Report"), Event::Press).unwrap();
+        }
+    }
+}

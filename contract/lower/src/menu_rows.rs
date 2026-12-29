@@ -176,6 +176,8 @@ fn walk(nodes: &[Node], in_menu: bool, ids: &BTreeMap<&str, Kind>, out: &mut Vec
 #[derive(Default)]
 pub(crate) struct HintIds {
     declared: BTreeMap<String, bool>,
+    /// UIKit reads the description before scene lowering and has no hint panel.
+    pub(crate) omitted: BTreeSet<Span>,
     /// The names to qualify in an attribute, and whether the arm is part of the name.
     local: BTreeMap<Span, BTreeMap<String, bool>>,
 }
@@ -259,7 +261,7 @@ impl HintIds {
 pub(crate) fn interest(
     view: &[Node],
     ids: &mut HintIds,
-    android: bool,
+    platform: Option<&str>,
 ) -> Result<Option<Span>, LowerError> {
     if !Node::walk(view)
         .any(|n| matches!(n, Node::Element { attrs, .. } if has(attrs, "interestfor")))
@@ -339,7 +341,10 @@ pub(crate) fn interest(
                     attr.span,
                 );
             };
-            if android {
+            if platform == Some("ios") {
+                ids.omitted.insert(target.span());
+            }
+            if platform == Some("android") {
                 for child in Node::walk(std::slice::from_ref(target)) {
                     if let Node::Element {
                         tag, attrs, span, ..
