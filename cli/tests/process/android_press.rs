@@ -173,8 +173,12 @@ fn seeded_android_element_actions_use_the_names_talkback_offers() {
         assert_eq!(reply["verdict"], "pass", "{reply}");
         shows(&format!(r#"testId="status" text="{status}""#));
     };
+    let presses = |id: &str| {
+        let reply = press(exact(root), &[id]);
+        assert_eq!(reply["verdict"], "pass", "{reply}");
+    };
     shows(r#"text="3::idle""#);
-    assert_eq!(press(exact(root), &["field"])["verdict"], "pass");
+    presses("field");
     shows(r#"text="3::editing""#);
     // The seed is the caption of the button in place of its spoken name.
     refused(
@@ -195,14 +199,14 @@ fn seeded_android_element_actions_use_the_names_talkback_offers() {
     runs("total", "Add", "1:RB:editing");
     runs("card", "Delete", "1:RBD:editing");
 
-    assert_eq!(press(exact(root), &["open"])["verdict"], "pass");
+    presses("open");
     shows(r#"testId="title" text="Sheet""#);
     // The page behind the dialog takes nothing.
     refused("total", "Add", "no screen reader reaches");
     refused("title", "More", r#"It offers "It's \"more\"""#);
     let more = action("title", r#"It's "more""#);
     assert_eq!(more["verdict"], "pass", "{more}");
-    assert_eq!(press(exact(root), &["close"])["verdict"], "pass");
+    presses("close");
     shows(r#"testId="status" text="1:RBDB:"#);
     adb(&["uninstall", "org.exact.elementactions"]);
 }
