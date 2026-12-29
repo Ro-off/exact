@@ -1162,29 +1162,28 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             children: vec![],
         };
         let update = node.clone();
+        let reconcile = |turn: &mut exact_core::Turn<'_>, id, nodes, copies| {
+            REQUEST.set(Some((label.len(), usize::MAX)));
+            let result = tree::reconcile(
+                turn,
+                id,
+                nodes,
+                &Instances::default(),
+                &mut Instances::default(),
+                String::as_str,
+                String::eq,
+                |_, _, _, _| Ok(()),
+            );
+            let (_, left) = REQUEST.replace(None).unwrap();
+            assert_eq!(usize::MAX - left, copies, "label copies for {name:?}");
+            result
+        };
         let parent = s
             .turn(|turn| {
-                let id = turn.layout_node(
-                    "",
-                    None,
-                    LayoutKind::Container,
-                    Default::default(),
-                    Default::default(),
-                )?;
-                REQUEST.set(Some((label.len(), usize::MAX)));
-                let result = tree::reconcile(
-                    turn,
-                    id,
-                    vec![node],
-                    &Instances::default(),
-                    &mut Instances::default(),
-                    String::as_str,
-                    String::eq,
-                    |_, _, _, _| Ok(()),
-                );
-                let (_, left) = REQUEST.replace(None).unwrap();
-                result?;
-                assert_eq!(usize::MAX - left, 1);
+                let space = Default::default();
+                let id =
+                    turn.layout_node("", None, LayoutKind::Container, space, Default::default())?;
+                reconcile(turn, id, vec![node], 1)?;
                 Ok(id)
             })
             .unwrap();
@@ -1206,6 +1205,14 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             ]
         );
 
+        let mut extra = update.clone();
+        extra.row.text = Some("another".into());
+        for nodes in [vec![update.clone(), extra], vec![update.clone()]] {
+            s.turn(|t| reconcile(t, parent, nodes, 0)).unwrap();
+            assert_eq!(s.collection(parent).unwrap().iter().next(), Some(child));
+            assert_eq!(s.reader().get(child).unwrap().text, label.as_str());
+        }
+
         let edits = vec![tree::Placed::Update {
             id: child,
             node: update,
@@ -1224,11 +1231,7 @@ fn a_fresh_child_only_copies_its_label_into_the_scene() {
             );
             let (_, left) = REQUEST.replace(None).unwrap();
             result?;
-            assert_eq!(
-                usize::MAX - left,
-                0,
-                "copied an unchanged label for {name:?}"
-            );
+            assert_eq!(usize::MAX - left, 0, "copied a retained label for {name:?}");
             Ok(())
         })
         .unwrap();
@@ -1269,10 +1272,14 @@ fn reordering_rows_borrows_their_keys() {
 }
 
 #[test]
-fn removing_a_single_site_needs_no_traversal_buffer() {
+fn binding_and_removing_a_site_need_no_temporary_buffers() {
     use exact_core::keyed::instances::{Context, Instances};
     let mut live = Instances::<u32>::default();
-    live.bind("/0/0".into(), 1, &Context::default());
+    let path = "/0/0";
+    REQUEST.set(Some((path.len(), usize::MAX)));
+    live.bind(path, 1, &Context::default());
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert_eq!(usize::MAX - left, 0, "copied the path before sharing it");
     let replaced = ["/0".into()];
     REQUEST.set(Some((0, usize::MAX)));
     live.patch(&replaced, &[], Instances::default());
