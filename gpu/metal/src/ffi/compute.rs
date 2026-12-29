@@ -66,20 +66,27 @@ pub(crate) fn compute_bind(
     enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
     slot: u8,
     b: &Bound,
+    offsets: &[u32],
 ) {
     let s = slot as usize;
     // SAFETY: verified compute stage map bounds each typed slot; binding creation retains each resource.
     unsafe {
         match b {
-            Bound::Buffer(buf, off, _) => enc.setBuffer_offset_atIndex(Some(buf), *off, s),
+            Bound::Buffer(buf, off, _) => {
+                enc.setBuffer_offset_atIndex(Some(buf), off.resolve(offsets), s)
+            }
             Bound::Heap(heap) => {
                 let Heap { textures, ids } = &**heap;
                 // Tier 2 argument buffers contain one MTLResourceID per
-                // Naga argument wrapper. The group retains all four views.
+                // Naga argument wrapper. The group retains all views.
                 for tex in textures {
                     enc.useResource_usage(ProtocolObject::from_ref(&**tex), MTLResourceUsage::Read);
                 }
-                enc.setBytes_length_atIndex(NonNull::from(&ids[0]).cast(), size_of_val(ids), s);
+                enc.setBytes_length_atIndex(
+                    NonNull::from(&ids[0]).cast(),
+                    size_of_val(ids.as_ref()),
+                    s,
+                );
             }
             Bound::Texture(tex) => enc.setTexture_atIndex(Some(tex), s),
             Bound::Sampler(samp) => enc.setSamplerState_atIndex(Some(samp), s),
@@ -189,7 +196,6 @@ pub(crate) fn dispatch_indirect(
 
 pub(crate) fn counted_commands(
     raw: &ProtocolObject<dyn MTLDevice>,
-    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
     capacity: u32,
     indexed: bool,
 ) -> Result<Obj<dyn MTLIndirectCommandBuffer>, String> {
@@ -210,11 +216,17 @@ pub(crate) fn counted_commands(
         )
     }
     .ok_or("Metal indirect command buffer allocation failed")?;
+    Ok(list)
+}
+
+pub(crate) fn bind_counted(
+    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    list: &ProtocolObject<dyn MTLIndirectCommandBuffer>,
+) {
     // SAFETY: tier 2 CommandList contains the sole resource ID, retained
     // by the pass and declared writable before dispatch.
-    enc.useResource_usage(ProtocolObject::from_ref(&*list), MTLResourceUsage::Write);
+    enc.useResource_usage(ProtocolObject::from_ref(list), MTLResourceUsage::Write);
     compute_set_bytes(enc, 3, &[list.gpuResourceID()]);
-    Ok(list)
 }
 
 pub(crate) fn execute_counted(
@@ -223,7 +235,7 @@ pub(crate) fn execute_counted(
     indices: Option<&ProtocolObject<dyn MTLBuffer>>,
     max: u32,
 ) {
-    // SAFETY: execution covers exactly the allocated list. Indexed draws
+    // SAFETY: the kernel resets every command in the executed prefix. Indexed draws
     // use bounded pointers into the declared index buffer.
     unsafe {
         if let Some(indices) = indices {
@@ -238,4 +250,32 @@ pub(crate) fn execute_counted(
             objc2_foundation::NSRange::new(0, max as usize),
         );
     }
+}
+
+pub(crate) fn start_compute_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    function: &ProtocolObject<dyn MTLFunction>,
+) -> mpsc::Receiver<Result<Obj<dyn MTLComputePipelineState>, String>> {
+    let (send, receive) = mpsc::channel();
+    let complete = block2::RcBlock::new(
+        move |state: *mut ProtocolObject<dyn MTLComputePipelineState>,
+              error: *mut objc2_foundation::NSError| {
+            let result = native("complete compute pipeline", || {
+                // SAFETY: Metal lends both nullable objects until the callback returns.
+                unsafe { Retained::retain(state).ok_or_else(|| error_text(error.as_ref())) }
+            })
+            .and_then(|result| result);
+            // A replaced shader or lost device drops the registration's receiver.
+            let _ = send.send(result);
+        },
+    );
+    // SAFETY: Metal copies the block and retains the registered function.
+    // Only the channel sender crosses the callback boundary.
+    unsafe {
+        device.newComputePipelineStateWithFunction_completionHandler(
+            function,
+            block2::RcBlock::as_ptr(&complete),
+        )
+    };
+    receive
 }

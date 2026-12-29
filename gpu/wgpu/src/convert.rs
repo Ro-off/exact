@@ -10,10 +10,13 @@ pub(crate) fn format(v: d::Format) -> wgpu::TextureFormat {
         d::Format::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
         d::Format::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
         d::Format::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
+        d::Format::Depth16Unorm => wgpu::TextureFormat::Depth16Unorm,
         d::Format::Depth32Float => wgpu::TextureFormat::Depth32Float,
         d::Format::R8Unorm => wgpu::TextureFormat::R8Unorm,
         d::Format::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
         d::Format::Rg16Float => wgpu::TextureFormat::Rg16Float,
+        #[cfg(not(target_arch = "wasm32"))]
+        d::Format::R64Uint => wgpu::TextureFormat::R64Uint,
         d::Format::R32Uint => wgpu::TextureFormat::R32Uint,
         d::Format::R32Float => wgpu::TextureFormat::R32Float,
         d::Format::Astc4x4Unorm => wgpu::TextureFormat::Astc {
@@ -129,6 +132,10 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
             d::Stages::Compute => wgpu::ShaderStages::COMPUTE,
         },
         ty: match b.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            d::BindingKind::TextureHeap8 => {
+                unreachable!("native texture heap refused by check_limits")
+            }
             d::BindingKind::TextureHeap => {
                 unreachable!("native texture heap refused by check_limits")
             }
@@ -148,13 +155,16 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
             d::BindingKind::Texture
             | d::BindingKind::DepthTexture
             | d::BindingKind::TextureArray
+            | d::BindingKind::TextureArrayUnfilterable
             | d::BindingKind::Texture3d
             | d::BindingKind::Texture3dUnfilterable
             | d::BindingKind::TextureUnfilterable
             | d::BindingKind::TextureUint => wgpu::BindingType::Texture {
                 sample_type: match b.kind {
                     d::BindingKind::DepthTexture => wgpu::TextureSampleType::Depth,
-                    d::BindingKind::TextureUnfilterable | d::BindingKind::Texture3dUnfilterable => {
+                    d::BindingKind::TextureUnfilterable
+                    | d::BindingKind::TextureArrayUnfilterable
+                    | d::BindingKind::Texture3dUnfilterable => {
                         wgpu::TextureSampleType::Float { filterable: false }
                     }
                     d::BindingKind::TextureUint => wgpu::TextureSampleType::Uint,
@@ -163,6 +173,11 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
                 view_dimension: dimension(b.kind.texture_shape()),
                 multisampled: false,
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            d::BindingKind::StorageTextureAtomicR64Uint
+            | d::BindingKind::StorageTextureAtomicR32Uint => {
+                unreachable!("atomic image refused by check_limits")
+            }
             d::BindingKind::StorageTexture3dWriteRgba16Float
             | d::BindingKind::StorageTexture3dWriteR32Float
             | d::BindingKind::StorageTexture3dWriteRgba8Unorm
@@ -212,6 +227,7 @@ pub(crate) fn features_inner(
     for cap in [
         d::Capability::MultiDrawIndirect,
         d::Capability::FramebufferFetch,
+        d::Capability::ComputeSubgroups,
     ] {
         if c.has(cap) {
             return Err(format!(

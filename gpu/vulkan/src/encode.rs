@@ -42,6 +42,7 @@ impl<'a> Recording<'a> {
     pub fn run(
         &mut self,
         encoder: &ffi::Encoder,
+        work: &Work,
         frame: &Frame,
         r: &Resources<'_>,
         belt: &mut Belt,
@@ -55,6 +56,24 @@ impl<'a> Recording<'a> {
         count: &mut Counters,
     ) -> Result<(), (u32, ffi::Error)> {
         use Command::*;
+        if let Work::BufferPages {
+            index, clear, word, ..
+        } = work
+        {
+            let buffer = r.buffer(*index);
+            for bytes in clear {
+                self.access
+                    .buffer(*index, buffer, bytes.clone(), TRANSFER_WRITE, true);
+            }
+            self.access.flush(encoder, count);
+            for bytes in clear {
+                encoder.fill_buffer(buffer, bytes.clone(), *word);
+            }
+        }
+        if let Work::Atlas { clear, .. } = work {
+            self.clear_atlas_tiles(encoder, r, belt, clear, count)
+                .map_err(|e| (0, e))?;
+        }
         let mut i = 0;
         while let Some(c) = frame.commands.get(i) {
             let fail = |e: ffi::Error| (i as u32, e);
@@ -64,20 +83,33 @@ impl<'a> Recording<'a> {
                     self.access
                         .buffer(h.index, buffer, 0..buffer.size, TRANSFER_WRITE, true);
                     self.access.flush(encoder, count);
-                    encoder.zero_buffer(buffer);
+                    let word = match work {
+                        Work::InitializeAtlas(word) => *word,
+                        _ => 0,
+                    };
+                    encoder.fill_buffer(buffer, 0..buffer.size, word);
                 }
                 CreateTexture(h, _) | CreateMipTexture(h, ..) => {
                     let texture = r.texture(h.index);
                     if texture.desc.usage.contains(TextureUsage::TRANSIENT) {
                         self.access.initialize_transient_image(h.index, texture);
                     } else {
-                        self.access
-                            .initialize_image(h.index, texture, TRANSFER_WRITE);
+                        if texture.raw.allocated().reused {
+                            self.access
+                                .take_over(encoder, count, texture, |id| r.texture(id));
+                        }
+                        self.access.initialize_image(h.index, texture);
                         self.access.flush(encoder, count);
-                        if texture.desc.format.is_compressed() {
+                        if let Work::InitializeAtlas(word) = work {
+                            let clear =
+                                sparse::ImageClear::dense(h.index, texture.desc.size, *word);
+                            self.write_atlas_tiles(encoder, texture, belt, &clear, count)
+                                .map_err(fail)?;
+                        } else if texture.desc.format.is_compressed() {
                             self.zero_compressed_image(encoder, texture, belt, count)
                                 .map_err(fail)?;
-                        } else {
+                        } else if texture.raw.allocated().pages.is_none() {
+                            // A new sparse image has no bound pages to initialize.
                             encoder.zero_image(
                                 texture.raw.allocated(),
                                 texture.range(0, texture.levels, 0, texture.desc.array_layers()),
@@ -145,16 +177,39 @@ impl<'a> Recording<'a> {
                     );
                     count.upload_bytes(len as u64);
                 }
-                CopyBlocks { source, target } => {
+                CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
                     let src = r.buffer(source.index);
                     let dst = r.texture(target.index);
-                    let range = dst.range(0, 1, 0, 1);
-                    self.access.define(encoder, count, target.index, dst, range);
                     let format = dst.desc.format;
-                    let bytes = format.row_bytes(dst.desc.size.width)
-                        * u64::from(format.block_rows(dst.desc.size.height));
-                    self.access
-                        .buffer(source.index, src, 0..bytes, TRANSFER_READ, false);
+                    let Size { width, height } = dst.desc.size;
+                    let full = Rect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    };
+                    let (area, offset, pitch, layer, mip) = match c {
+                        CopyBlockRegion {
+                            region,
+                            offset,
+                            bytes_per_row,
+                            layer,
+                            mip,
+                            ..
+                        } => (region, *offset, u64::from(*bytes_per_row), *layer, *mip),
+                        _ => (&full, 0, format.row_bytes(width), 0, 0),
+                    };
+                    let range = dst.range(mip, 1, layer, 1);
+                    self.access.define(encoder, count, target.index, dst, range);
+                    let bytes = pitch * u64::from(format.block_rows(area.height) - 1)
+                        + format.row_bytes(area.width);
+                    self.access.buffer(
+                        source.index,
+                        src,
+                        offset..offset + bytes,
+                        TRANSFER_READ,
+                        false,
+                    );
                     self.access.image(
                         target.index,
                         dst,
@@ -164,14 +219,12 @@ impl<'a> Recording<'a> {
                         true,
                     );
                     self.access.flush(encoder, count);
-                    let Size { width, height } = dst.desc.size;
-                    let rect = Rect {
-                        x: 0,
-                        y: 0,
-                        width,
-                        height,
-                    };
-                    encoder.write_image(src, dst.raw.allocated(), copy(dst, 0, &rect, 0, 0));
+                    let row_length =
+                        pitch as u32 / format.bytes_per_block() * format.block_size().0;
+                    let region = copy(dst, 0, area, layer, mip)
+                        .buffer_offset(offset)
+                        .buffer_row_length(row_length);
+                    encoder.write_image(src, dst.raw.allocated(), region);
                 }
                 CopyTexture {
                     source,
@@ -513,6 +566,63 @@ impl<'a> Recording<'a> {
         Ok(())
     }
 
+    /// All new pages share one subresource transition and one upload span.
+    fn clear_atlas_tiles(
+        &mut self,
+        encoder: &ffi::Encoder,
+        r: &Resources<'_>,
+        belt: &mut Belt,
+        clear: &sparse::ImageClear,
+        count: &mut Counters,
+    ) -> Result<(), ffi::Error> {
+        if clear.regions.is_empty() {
+            return Ok(());
+        }
+        let id = clear.texture;
+        let texture = r.texture(id);
+        let range = texture.range(0, 1, 0, 1);
+        self.access.define(encoder, count, id, texture, range);
+        self.access.image(
+            id,
+            texture,
+            range,
+            Layout::TRANSFER_DST_OPTIMAL,
+            TRANSFER_WRITE,
+            true,
+        );
+        self.access.flush(encoder, count);
+        self.write_atlas_tiles(encoder, texture, belt, clear, count)
+    }
+
+    fn write_atlas_tiles(
+        &mut self,
+        encoder: &ffi::Encoder,
+        texture: &resources::Texture,
+        belt: &mut Belt,
+        clear: &sparse::ImageClear,
+        count: &mut Counters,
+    ) -> Result<(), ffi::Error> {
+        let span = self
+            .transfers
+            .reserve(&encoder.cx, belt, clear.bytes, 4, count)?;
+        let bytes = self.transfers.write(span);
+        if clear.word == 0 {
+            // The final D16 tile can end on a half word.
+            bytes.fill(0);
+        } else {
+            bytes.as_chunks_mut().0.fill(clear.word.to_le_bytes());
+        }
+        self.transfers.prepare(span, encoder, count);
+        for area in &clear.regions {
+            encoder.write_image(
+                self.transfers.buffer(span),
+                texture.raw.allocated(),
+                copy(texture, span.offset, area, 0, 0),
+            );
+        }
+        Ok(())
+    }
+
     /// Initializes every mip level and array layer of a block-compressed texture
     /// using valid block-buffer copies instead of `vkCmdClearColorImage`, which
     /// Vulkan forbids for compressed formats (LLP 1226.001 D1).
@@ -695,7 +805,23 @@ fn copy(
 pub(super) enum Work {
     None,
     Surfaces,
-    NativePresent { tail: usize },
+    NativePresent {
+        tail: usize,
+    },
+    InitializeAtlas(u32),
+    /// A slot reserved before the sparse binding was submitted.
+    Atlas {
+        serial: u64,
+        wait: Option<vk::Semaphore>,
+        clear: sparse::ImageClear,
+    },
+    BufferPages {
+        serial: u64,
+        wait: Option<vk::Semaphore>,
+        index: u32,
+        word: u32,
+        clear: Vec<std::ops::Range<u64>>,
+    },
     Commands,
 }
 
@@ -703,7 +829,10 @@ impl Work {
     pub(super) fn records_after_skipped_acquires(&self, frame: &Frame) -> bool {
         match *self {
             Self::NativePresent { tail } => frame.commands[tail..].iter().any(records_commands),
-            Self::Commands => true,
+            Self::Atlas { .. }
+            | Self::BufferPages { .. }
+            | Self::InitializeAtlas(_)
+            | Self::Commands => true,
             Self::Surfaces | Self::None => false,
         }
     }
@@ -748,6 +877,7 @@ fn records_commands(command: &Command) -> bool {
         | Command::ReadTexture { .. }
         | Command::ReadBuffer { .. }
         | Command::CopyBlocks { .. }
+        | Command::CopyBlockRegion { .. }
         | Command::CopyTexture { .. }
         | Command::Present { .. } => true,
         _ => false,

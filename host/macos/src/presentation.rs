@@ -110,6 +110,7 @@ impl PresentedApp {
                 select::Session::App
             },
         );
+        selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers = self.packages.opens_window_routes();
         selected
@@ -119,7 +120,9 @@ impl PresentedApp {
         config.url_schemes = self.packages.url_schemes();
         if let Some(account) = &self.account {
             config.worker_engine = false;
-            config.url_schemes.push(account.callback_scheme().into());
+            if let Some(scheme) = account.callback_scheme() {
+                config.url_schemes.push(scheme.into());
+            }
         }
         let mut selected = self.select_modules(config, release);
         if self.origin_envelope.is_some() {

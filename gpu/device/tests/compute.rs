@@ -766,3 +766,152 @@ fn compute_volume_depth_shrinks_while_array_layers_stay_constant() {
         Some(4)
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn visibility_atomic_image_binding() {
+    use Command::*;
+    let table = ResourceTable::new(1, Capabilities::default());
+    let check = |kind, format, usage, visibility| {
+        let frame = Frame {
+            bytes: vec![],
+            commands: vec![
+                CreateTexture(
+                    h(0),
+                    TextureDesc {
+                        format,
+                        usage,
+                        size: Size {
+                            width: 4,
+                            height: 4,
+                        },
+                        layers: 0,
+                        samples: SampleCount::One,
+                    },
+                ),
+                CreateTextureView(h(0), h(0)),
+                CreateBindGroupLayout(
+                    h(0),
+                    vec![BindingLayout {
+                        binding: 0,
+                        visibility,
+                        kind,
+                    }],
+                ),
+                CreateBindGroup(
+                    h(0),
+                    h(0),
+                    vec![Binding {
+                        binding: 0,
+                        resource: BindingResource::Texture(h(0)),
+                    }],
+                ),
+            ],
+        };
+        assert_eq!(decode(&encode(&frame)).unwrap(), frame);
+        validate(&frame, &table).map(|_| ())
+    };
+    let sampled = TextureUsage::TEXTURE_BINDING;
+    check(
+        BindingKind::TextureUint,
+        Format::R32Uint,
+        sampled,
+        Stages::Compute,
+    )
+    .unwrap();
+    for kind in [BindingKind::Texture, BindingKind::TextureUnfilterable] {
+        assert_eq!(
+            check(kind, Format::R32Uint, sampled, Stages::Compute)
+                .unwrap_err()
+                .command_index,
+            3
+        );
+    }
+    let storage = TextureUsage::STORAGE_BINDING;
+    for (kind, format, wrong) in [
+        (
+            BindingKind::StorageTextureAtomicR32Uint,
+            Format::R32Uint,
+            Format::R64Uint,
+        ),
+        (
+            BindingKind::StorageTextureAtomicR64Uint,
+            Format::R64Uint,
+            Format::R32Uint,
+        ),
+    ] {
+        check(kind, format, storage, Stages::Compute).unwrap();
+        assert_eq!(
+            check(kind, format, storage, Stages::Fragment)
+                .unwrap_err()
+                .command_index,
+            2
+        );
+        assert_eq!(
+            check(kind, wrong, storage, Stages::Compute)
+                .unwrap_err()
+                .command_index,
+            3
+        );
+    }
+    assert_eq!(
+        check(
+            BindingKind::StorageTextureAtomicR64Uint,
+            Format::R64Uint,
+            storage | TextureUsage::RENDER_ATTACHMENT,
+            Stages::Compute
+        )
+        .unwrap_err()
+        .command_index,
+        0
+    );
+}
+
+#[test]
+fn comparison_sampler_kind_matches_the_descriptor() {
+    use Command::*;
+    let table = ResourceTable::new(1, Capabilities::default());
+    for compare in [None, Some(Compare::Less)] {
+        let desc = SamplerDesc {
+            address: AddressMode::ClampToEdge,
+            min: Filter::Linear,
+            mag: Filter::Linear,
+            mipmap: Filter::Linear,
+            compare,
+        };
+        for sampler in [
+            CreateSampler(h(0), desc.clone()),
+            CreateAnisotropicSampler(h(0), desc, 4),
+        ] {
+            for kind in [BindingKind::Sampler, BindingKind::ComparisonSampler] {
+                let frame = Frame {
+                    commands: vec![
+                        sampler.clone(),
+                        CreateBindGroupLayout(
+                            h(0),
+                            vec![BindingLayout {
+                                binding: 0,
+                                visibility: Stages::Fragment,
+                                kind,
+                            }],
+                        ),
+                        CreateBindGroup(
+                            h(0),
+                            h(0),
+                            vec![Binding {
+                                binding: 0,
+                                resource: BindingResource::Sampler(h(0)),
+                            }],
+                        ),
+                    ],
+                    bytes: vec![],
+                };
+                let refusal = validate(&frame, &table).err().map(|e| e.command_index);
+                assert_eq!(
+                    refusal,
+                    (compare.is_some() != (kind == BindingKind::ComparisonSampler)).then_some(2)
+                );
+            }
+        }
+    }
+}

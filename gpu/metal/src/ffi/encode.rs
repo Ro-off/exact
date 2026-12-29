@@ -10,6 +10,29 @@ pub(crate) fn texture(
     device.newTextureWithDescriptor(&*describe(d, levels)?)
 }
 
+pub(crate) fn placed_texture(
+    device: &ProtocolObject<dyn MTLDevice>,
+    d: &TextureDesc,
+    levels: u32,
+) -> Option<Obj<dyn MTLTexture>> {
+    if !device.supportsFamily(MTLGPUFamily::Apple6) && !device.supportsFamily(MTLGPUFamily::Mac2) {
+        return None;
+    }
+    let t = describe(d, levels)?;
+    let needs = device.heapTextureSizeAndAlignWithDescriptor(&t);
+    if needs.size == 0 || needs.align == 0 {
+        return None;
+    }
+    let heap = MTLHeapDescriptor::new();
+    heap.setType(MTLHeapType::Placement);
+    heap.setStorageMode(MTLStorageMode::Private);
+    heap.setHazardTrackingMode(MTLHazardTrackingMode::Tracked);
+    heap.setSize(needs.size.checked_next_multiple_of(needs.align)?);
+    let heap = device.newHeapWithDescriptor(&heap)?;
+    // SAFETY: Zero satisfies the queried alignment. The texture retains the heap.
+    unsafe { heap.newTextureWithDescriptor_offset(&t, 0) }
+}
+
 pub(crate) fn describe(d: &TextureDesc, levels: u32) -> Option<Retained<MTLTextureDescriptor>> {
     let t = texture_descriptor().ok()?;
     t.setPixelFormat(pixel_format(d.format));
@@ -251,13 +274,17 @@ impl TextureCopy<'_> {
     }
 }
 
-pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound) {
+pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound, offsets: &[u32]) {
     let s = slot as usize;
     // SAFETY: D2's verified stage map bounds each typed slot; binding creation retains the validated range or object.
     unsafe {
         match (b, vertex) {
-            (Bound::Buffer(b, o, _), true) => enc.setVertexBuffer_offset_atIndex(Some(b), *o, s),
-            (Bound::Buffer(b, o, _), false) => enc.setFragmentBuffer_offset_atIndex(Some(b), *o, s),
+            (Bound::Buffer(b, o, _), true) => {
+                enc.setVertexBuffer_offset_atIndex(Some(b), o.resolve(offsets), s)
+            }
+            (Bound::Buffer(b, o, _), false) => {
+                enc.setFragmentBuffer_offset_atIndex(Some(b), o.resolve(offsets), s)
+            }
             (Bound::Heap(heap), vertex) => {
                 let Heap { textures, ids } = &**heap;
                 let stage = if vertex {
@@ -274,9 +301,9 @@ pub(crate) fn bind(enc: &Encoder, vertex: bool, slot: u8, b: &Bound) {
                 }
                 let ptr = NonNull::from(&ids[0]).cast();
                 if vertex {
-                    enc.setVertexBytes_length_atIndex(ptr, size_of_val(ids), s);
+                    enc.setVertexBytes_length_atIndex(ptr, size_of_val(ids.as_ref()), s);
                 } else {
-                    enc.setFragmentBytes_length_atIndex(ptr, size_of_val(ids), s);
+                    enc.setFragmentBytes_length_atIndex(ptr, size_of_val(ids.as_ref()), s);
                 }
             }
             (Bound::Texture(t), true) => enc.setVertexTexture_atIndex(Some(t), s),

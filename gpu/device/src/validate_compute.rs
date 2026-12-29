@@ -7,6 +7,16 @@ use std::sync::Arc;
 pub(crate) const MAX_WORKGROUPS_PER_DIM: u32 = 65_535;
 
 impl BindingKind {
+    pub fn is_image_atomic(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(
+            self,
+            Self::StorageTextureAtomicR32Uint | Self::StorageTextureAtomicR64Uint
+        );
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     pub fn storage_format(self) -> Option<Format> {
         match self {
             BindingKind::StorageTexture3dWriteRgba16Float
@@ -15,6 +25,10 @@ impl BindingKind {
             BindingKind::StorageTexture3dWriteR32Float
             | BindingKind::StorageTextureArrayWriteR32Float
             | BindingKind::StorageTextureWriteR32Float => Some(Format::R32Float),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR32Uint => Some(Format::R32Uint),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::StorageTextureAtomicR64Uint => Some(Format::R64Uint),
             BindingKind::StorageTextureWriteR32Uint => Some(Format::R32Uint),
             BindingKind::StorageTextureWriteRg16Float => Some(Format::Rg16Float),
             BindingKind::StorageTextureWriteR8Unorm => Some(Format::R8Unorm),
@@ -26,6 +40,20 @@ impl BindingKind {
     }
 }
 pub(crate) fn validate_storage_texture_desc(d: &TextureDesc) -> Result<(), String> {
+    if d.format.is_atomic_image() {
+        return require(
+            d.samples == SampleCount::One
+                && d.layers == 0
+                && d.usage.contains(TextureUsage::STORAGE_BINDING)
+                && d.usage.0
+                    & !(TextureUsage::STORAGE_BINDING
+                        | TextureUsage::COPY_SRC
+                        | TextureUsage::COPY_DST)
+                        .0
+                    == 0,
+            "R64Uint requires single-sample 2D storage with optional copy usage",
+        );
+    }
     if d.usage.contains(TextureUsage::STORAGE_BINDING) {
         require(
             d.samples == SampleCount::One
@@ -87,6 +115,7 @@ pub(crate) fn validate_compute_binding(
         (
             BindingResource::Texture(v),
             BindingKind::TextureUnfilterable
+            | BindingKind::TextureArrayUnfilterable
             | BindingKind::Texture3dUnfilterable
             | BindingKind::TextureUint,
         ) => {
@@ -103,8 +132,8 @@ pub(crate) fn validate_compute_binding(
                 )?;
             } else {
                 require(
-                    d.format != Format::R32Uint && d.format != Format::Depth32Float,
-                    "unfilterable float texture format; fix: bind a float or normalized texture for TextureUnfilterable",
+                    d.format != Format::R32Uint && !d.format.is_depth(),
+                    "unfilterable float texture format; fix: bind a float or normalized colour texture",
                 )?;
             }
         }
@@ -123,6 +152,8 @@ impl<'a> Validator<'a> {
                 | Command::DispatchWorkgroupsIndirect(..)
                 | Command::EndComputePass
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_compute = in_compute || matches!(c, Command::SetComputeBindGroupOffsets(..));
         require(
             in_compute == self.compute_pass.is_some(),
             "compute pass ordering; fix: place compute pass commands between BeginComputePass and EndComputePass",
@@ -202,32 +233,7 @@ impl<'a> Validator<'a> {
                 };
                 self.compute_pipeline = Some(Arc::clone(d));
             }
-            SetComputeBindGroup(slot, h) => {
-                let Live::Group(layout, entries) = self.table.get(Kind::BindGroup, h)? else {
-                    unreachable!()
-                };
-                let kinds = &self.table.binding_layout(layout)?.kinds;
-                for e in entries {
-                    for v in e.resource.sampled_views() {
-                        let (tex, base, count) = self.table.view_mip(v)?;
-                        let kind = kinds[&e.binding];
-                        if kind.storage_format().is_some() {
-                            require(
-                                self.compute_writes.contains(&(tex, base)),
-                                "undeclared compute write texture; fix: list storage texture view in ComputePassDesc.writes",
-                            )?;
-                        } else {
-                            for mip in base..base + count {
-                                require(
-                                    self.compute_reads.contains(&(tex, mip)),
-                                    "undeclared compute read texture; fix: list sampled texture view in ComputePassDesc.reads",
-                                )?;
-                            }
-                        }
-                    }
-                }
-                self.compute_groups.insert(*slot, *h);
-            }
+            SetComputeBindGroup(slot, h) => self.set_compute_group(*slot, h, None)?,
             DispatchWorkgroups(x, y, z) => {
                 self.validate_compute_dispatch(None)?;
                 require(
@@ -273,6 +279,37 @@ impl<'a> Validator<'a> {
         Ok(())
     }
 
+    pub(crate) fn set_compute_group(
+        &mut self,
+        slot: u32,
+        h: &Handle<BindGroup>,
+        offsets: Option<&[u32]>,
+    ) -> Result<(), String> {
+        let (layout, entries) = self.table.checked_group(h, offsets)?;
+        let kinds = &self.table.binding_layout(layout)?.kinds;
+        for e in entries {
+            for v in e.resource.sampled_views() {
+                let (tex, base, count) = self.table.view_mip(v)?;
+                let kind = kinds[&e.binding];
+                if kind.storage_format().is_some() {
+                    require(
+                        self.compute_writes.contains(&(tex, base)),
+                        "undeclared compute write texture; fix: list storage texture view in ComputePassDesc.writes",
+                    )?;
+                } else {
+                    for mip in base..base + count {
+                        require(
+                            self.compute_reads.contains(&(tex, mip)),
+                            "undeclared compute read texture; fix: list sampled texture view in ComputePassDesc.reads",
+                        )?;
+                    }
+                }
+            }
+        }
+        self.compute_groups.insert(slot, *h);
+        Ok(())
+    }
+
     fn validate_compute_dispatch(
         &self,
         indirect_buffer: Option<Handle<Buffer>>,
@@ -292,7 +329,8 @@ impl<'a> Validator<'a> {
                     "unbound compute bind group {slot}; fix: SetComputeBindGroup before dispatching"
                 )
             })?;
-            let Live::Group(got_layout, entries) = self.table.get(Kind::BindGroup, group)? else {
+            let Live::Group(got_layout, entries, ..) = self.table.get(Kind::BindGroup, group)?
+            else {
                 unreachable!()
             };
             require(

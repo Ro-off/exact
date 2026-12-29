@@ -760,8 +760,11 @@ component App:
                     "style.timeline_scope",
                     "style.drag_timeline",
                 ];
-                // The Android canvas and the GTK window follow a drag but no scroller.
-                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
+                // AppKit, Android and GTK follow a drag but no scroller.
+                let drags = !matches!(
+                    host,
+                    AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::Gtk
+                );
                 for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
                     let key = *key;
                     assert!(expected.remove(key), "{key}");
@@ -863,6 +866,9 @@ component App:
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
+            }
+            if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+                expected.insert("prop.scrollerStyle".into());
             }
             if cfg!(any(not(exact_core_product), exact_mac_type_select)) {
                 expected.insert("prop.typeSelect".into());

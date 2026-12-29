@@ -217,6 +217,8 @@ pub struct Sites {
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
+    /// First explicit placement on a sheet route.
+    pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
     /// Calls that can share app files. A computed list has no literal entries.
@@ -284,6 +286,8 @@ pub struct Sites {
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
     pub escape_action: Option<Span>,
+    /// First list offering a VoiceOver rotor.
+    pub list_rotors: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
@@ -339,6 +343,8 @@ pub struct Sites {
     pub access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
+    /// First `-exact-scroller-style`, for host admission.
+    pub scroller_style: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.

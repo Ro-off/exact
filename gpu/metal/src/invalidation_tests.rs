@@ -266,9 +266,9 @@ fn changed_draw_state_refuses_before_publication() {
 }
 
 #[test]
-fn seeded_stale_draw_cache_accepts_each_invalid_draw() {
+fn seeded_stale_draw_cache_only_bypasses_metal_checks() {
     for case in CASES {
-        let (_, frame, at, _) = scene(case);
+        let (_, frame, at, reason) = scene(case);
         let recording = exact_gpu_bake::rewrite_frames(
             &[frame],
             crate::target(),
@@ -313,7 +313,13 @@ fn seeded_stale_draw_cache_accepts_each_invalid_draw() {
             Ok(())
         });
         assert_eq!(hit, 1, "{case:?}");
-        assert!(changes.is_ok(), "{case:?}: {changes:?}");
+        if matches!(case, Case::PipelineDepth | Case::NextPass) {
+            let error = changes.unwrap_err();
+            assert_eq!(error.command_index, at as u32);
+            assert!(error.reason.starts_with(reason), "{case:?}: {error:?}");
+        } else {
+            assert!(changes.is_ok(), "{case:?}: {changes:?}");
+        }
     }
 }
 
@@ -440,7 +446,8 @@ fn a_mesh_pipeline_refuses_other_draws_at_their_command() {
     let table = ResourceTable::new(1, Capabilities::default());
     let objects = Map::default();
     let check = |programs| {
-        let mut checks = Checks::new(&frame, &objects, |_, _| None).with_mesh_programs(programs);
+        let programs = mesh::Programs::unkeyed(programs);
+        let mut checks = Checks::new(&frame, &objects, |_, _| None).with_mesh_programs(&programs);
         validate_native(&frame, &table, |c, view| checks.command(c, view)).map(|_| ())
     };
     assert_eq!(check(&[]), Ok(()));

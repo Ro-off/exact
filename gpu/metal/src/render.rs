@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct PassContext<'a> {
+    pub rate: Option<&'a rate::RateMap>,
     pub tiles: bool,
     pub lists: &'a [indirect::Counted],
     pub no_depth: Option<&'a ProtocolObject<dyn MTLDepthStencilState>>,
@@ -16,6 +17,7 @@ pub(super) fn render(
     count: &mut MetalCounters,
 ) -> Result<(), String> {
     let PassContext {
+        rate,
         tiles,
         lists,
         no_depth,
@@ -24,6 +26,9 @@ pub(super) fn render(
     } = ctx;
     let mut lists = lists.iter();
     let d = ffi::pass_descriptor()?;
+    if let Some(map) = rate {
+        d.setRasterizationRateMap(Some(&map.raw));
+    }
     for (index, a) in pass.colors.iter().enumerate() {
         let c = ffi::pass_color(&d, index)?;
         c.setTexture(Some(r.view(a.view.index)));
@@ -100,8 +105,7 @@ pub(super) fn render(
     let mut dirty_groups = 0u8;
     let mut dirty_vertices = 0u16;
     let mut pipeline = None;
-    let mut last_group = None;
-    let mut groups: [Option<&[(u32, Bound)]>; 8] = [None; 8];
+    let mut groups = [GroupSlot::default(); 8];
     type VertexSlot<'a> = (&'a ProtocolObject<dyn MTLBuffer>, usize, u64);
     let mut vertices: [Option<VertexSlot<'_>>; 16] = [None; 16];
     let mut stage_lengths = [[0u64; BUFFER_LIMIT as usize]; 2];
@@ -137,18 +141,13 @@ pub(super) fn render(
                 pipeline_dirty = true;
                 stage_sizes_valid = [false; 2];
             }
-            Command::SetBindGroup(i, h) => {
-                if last_group.replace((*i, h.index)) == Some((*i, h.index)) {
-                    continue;
-                }
-                count.bind_group_lookups(1);
-                let group = &**r.group(h.index);
-                let slot = *i as usize;
-                let changed =
-                    groups[slot].is_none_or(|old| !std::ptr::eq(old.as_ptr(), group.as_ptr()));
-                if changed {
-                    groups[slot] = Some(group);
-                    dirty_groups |= 1u8 << slot;
+            Command::SetBindGroup(i, h) | Command::SetBindGroupOffsets(i, h, _) => {
+                let offsets = match c {
+                    Command::SetBindGroupOffsets(_, _, offsets) => offsets.as_slice(),
+                    _ => &[],
+                };
+                if groups[*i as usize].set(r, h.index, offsets, count) {
+                    dirty_groups |= 1u8 << *i;
                 }
             }
             Command::SetVertexBuffer(i, h, o, s) => {
@@ -209,7 +208,14 @@ pub(super) fn render(
                     let Command::DrawIndirect(queue, offset) = c else {
                         unreachable!("validated mesh draw");
                     };
-                    mesh.encode(&enc, &groups, r.buffer(queue.index), *offset)?;
+                    let changed = if pipeline_dirty {
+                        u8::MAX
+                    } else {
+                        dirty_groups
+                    };
+                    mesh.encode(&enc, &groups, changed, r.buffer(queue.index), *offset)?;
+                    pipeline_dirty = false;
+                    dirty_groups = 0;
                     count.draws(1);
                     continue;
                 }
@@ -236,8 +242,8 @@ pub(super) fn render(
                             if !pipeline_dirty && (dirty_groups & (1u8 << b.group)) == 0 {
                                 continue;
                             }
-                            let entries = groups[b.group as usize].expect("validated group");
-                            let bound = find_binding(entries, b.binding);
+                            let group = &groups[b.group as usize];
+                            let bound = find_binding(group.entries, b.binding);
                             let slot = b
                                 .buffer
                                 .or(b.texture)
@@ -249,7 +255,7 @@ pub(super) fn render(
                                 lengths[slot as usize] = *size;
                                 sizes_changed = true;
                             }
-                            ffi::bind(&enc, vertex, slot, bound);
+                            ffi::bind(&enc, vertex, slot, bound, group.offsets);
                             count.resource_binds(1);
                         }
                         for (i, slot) in s.vertex_buffer_slots.iter().enumerate() {
@@ -284,18 +290,18 @@ pub(super) fn render(
                     let indices = matches!(c, Command::MultiDrawIndexedIndirectCount(..))
                         .then(|| index_buffer.expect("validated index buffer").0);
                     match lists.next().expect("prepared counted draw") {
-                        indirect::Counted::Commands(list) => {
+                        indirect::Counted::Commands(list, _) => {
                             ffi::execute_counted(&enc, list, indices, *max);
                             count.draws(1);
                         }
-                        indirect::Counted::Arguments(args, stride) => {
+                        indirect::Counted::Arguments(args, base, stride) => {
                             for i in 0..*max as usize {
                                 ffi::draw(
                                     &enc,
                                     topology,
                                     c,
                                     index_buffer,
-                                    Some((args, i * stride)),
+                                    Some((args, base + i * stride)),
                                     r,
                                 );
                                 count.draws(1);

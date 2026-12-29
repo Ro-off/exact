@@ -160,6 +160,21 @@ fn a_disabled_prominent_button_on_ios_says_the_platform_draws_it() {
     assert!(said[0].starts_with("accent-color on iOS disabled prominent buttons: iOS draws a disabled prominent glass button grey"), "{said:?}");
 }
 
+/// The design's `AccentColor` reaches every control, so the line says when to leave it and how to
+/// colour only what names a token. A token on a control has no such choice.
+#[test]
+fn an_accent_role_says_what_to_use_instead() {
+    let instead = "name the token otherwise, as in `brand.accent`";
+    let view = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
+    let design = "  AccentColor = #0b66d6\n";
+    let said = unreachable(&app("accent-role", "\"macos\": {}", design, &view));
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(instead), "{said:?}");
+    let design = "  accent.brand = #0b66d6\n";
+    let said = unreachable(&app("row", "\"macos\": {}", design, SWITCHES));
+    assert!(!said[0].contains(instead), "{said:?}");
+}
+
 /// a class may set the button's style; a conditional class's accent counts; a type in
 /// capitals is the same control; a control of the author's own (`appearance="none"`) is not
 /// judged.
@@ -551,6 +566,42 @@ component App:
     }
     std::fs::write(&path, view.replace("row role=\"tablist\"", "row")).unwrap();
     refused("ios", "needs the root");
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    std::fs::write(&path, favorites).unwrap();
+    use exact_core_plan::BindingKey;
+    let positions = |plan: &exact_plan::Plan| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.is_style(exact_kernel_style::StyleId::PositionType))
+            .map(|b| b.direct_text(plan).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let ios = || {
+        let contract::PortCompiled::Ordinary(plan, _) = check("ios").unwrap() else {
+            unreachable!()
+        };
+        positions(&plan)
+    };
+    let mut expected = positions(&contract::compile(favorites).unwrap());
+    expected.push("absolute".into());
+    assert_eq!(ios(), expected);
+    *expected.last_mut().unwrap() = "relative".into();
+    for attrs in [
+        r#"position="relative" toolbarPlacement="sidebar""#,
+        r#"toolbarPlacement="sidebar" position="relative""#,
+    ] {
+        let explicit = favorites.replace(r#"toolbarPlacement="sidebar""#, attrs);
+        std::fs::write(&path, explicit).unwrap();
+        assert_eq!(ios(), expected);
+    }
+    std::fs::write(&path, favorites).unwrap();
+    for host in ["macos", "android", "windows", "linux", "web"] {
+        let errors = check(host).err().expect("unsupported sections");
+        assert!(
+            errors.iter().any(|e| e.message.contains("requires iOS 18")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -764,6 +815,59 @@ component App:
         11,
         "in a route's `header`",
     );
+}
+
+#[test]
+fn a_selection_action_follows_an_observed_paragraph_on_ios() {
+    let view = r#"component App:
+  state passage = "生と生"
+  state selected = ""
+  action capture(e: Selection):
+    selected = e.text
+  action save:
+    passage = selected
+  view:
+    column:
+      text passage user-select="text" selectionchange=capture
+      button "Save word" press=save -exact-menu="selection"
+"#;
+    let path = app("paragraph-action", "", "", view);
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let article = view
+        .replace(r#" user-select="text""#, "")
+        .replace("column:", r#"article user-select="text":"#);
+    std::fs::write(&path, &article).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    for (host, source, remedy) in [
+        ("macos", view.to_owned(), "requires iOS"),
+        (
+            "ios",
+            article.replace(" selectionchange", r#" user-select="none" selectionchange"#),
+            "user-select",
+        ),
+        ("web", view.to_owned(), "requires iOS"),
+        (
+            "ios",
+            view.replace(" selectionchange=capture", ""),
+            "selectionchange",
+        ),
+        (
+            "ios",
+            view.replace(" user-select=\"text\"", ""),
+            "user-select",
+        ),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e.id == "lower-menu-placement"
+                && e.message.contains("-exact-menu")
+                && e.message.contains(remedy)),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
