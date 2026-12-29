@@ -19,9 +19,10 @@ impl Value {
                 if let (Ok(light), Ok(dark)) = (color.side(false), color.side(true)) {
                     let rgba = |h: &Half| {
                         let wide = h.rendered();
-                        let [r, g, b] = wide
-                            .linear_srgb()
-                            .map(|v| exact_color::linear_to_srgb(v.clamp(0., 1.)));
+                        // An overflow's NaN is 0, as in the fallback.
+                        let [r, g, b] = wide.linear_srgb().map(|v| {
+                            exact_color::linear_to_srgb(if v > 0. { v.min(1.) } else { 0. })
+                        });
                         [r, g, b, wide.alpha]
                     };
                     token["rgba"] = json!([rgba(&light), rgba(&dark)]);

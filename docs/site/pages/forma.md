@@ -323,9 +323,10 @@ For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 
 To read the tokens in a build script, run `contract forma eval . --json`. The result is an object keyed by token name. Each value has a `kind` and its `css` text. For icons, the sources `sf`, `material`, `svg` and `role` take the place of `css`. Warnings go to standard error.
 
-- Colors give light and dark `fallback` strings. For a color the design resolves without a host, `rgba` gives both sets of sRGB channels from 0 to 1, clipped to that range without rounding to bytes.
+- Colors give light and dark `fallback` strings. For a color the design resolves without a host, `rgba` gives both sets of sRGB channels from 0 to 1, clipped to that range without rounding to bytes. For a color written as `rgb()`, `hsl()` or `hwb()`, a host draws the 8-bit value in `css`, and `rgba` has the channels before that rounding.
 - Shadows give a `fallback` string with each layer's fallback color.
 - A fixed pixel length gives its number in `px`. A type token gives `font-size`, `line-height`, `font-weight`, `font-family` and `font-style`.
+- A token that reads a dial set to `inherit` has only `kind` and the `css` text `inherit`.
 
 Without `--json`, `eval` prints the folded values:
 

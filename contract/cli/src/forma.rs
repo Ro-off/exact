@@ -215,14 +215,15 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         return ExitCode::from(1);
     }
-    if verb == "check" || json {
-        // The author's information, never a refusal (LLP 1121 D3).
+    // The author's information, never a refusal (LLP 1121 D3).
+    let warn = || {
         for w in &folding.warnings {
             eprintln!("{}", contract::forma_params::located(w, &app, &path));
         }
-    }
+    };
     match (verb, rest) {
         ("check", []) => {
+            warn();
             let design = &folding.design;
             // A param is its component's, counted apart (D15).
             let tokens =
@@ -243,8 +244,17 @@ pub fn run(args: &[String]) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        ("eval", []) => eval(&folding, "", json),
-        ("eval", [flag, modes]) if flag == "--mode" => eval(&folding, modes, json),
+        ("eval", _) => {
+            let modes = rest.get(1).map_or("", String::as_str);
+            let Some(tuple) = tuple(&folding, modes) else {
+                return ExitCode::from(2);
+            };
+            if json {
+                warn();
+            }
+            eval(&folding, tuple, json);
+            ExitCode::SUCCESS
+        }
         ("ir", []) => {
             println!("{}", ir(&src, &app, &folding));
             ExitCode::SUCCESS
@@ -407,10 +417,9 @@ pub(crate) fn design(input: &Path) -> Option<PathBuf> {
     contract::design_path(&root).filter(|p| p.is_file())
 }
 
-/// Each token's value in the tuple `modes` names (`axis=value`, by commas or
-/// spaces, each axis once; the rest at their defaults), as the plan carries
-/// it; with `json`, one object keyed by name, a value's parts beside its text.
-fn eval(folding: &exact_forma::Folding, modes: &str, json: bool) -> ExitCode {
+/// The tuple `modes` names (`axis=value`, by commas or spaces, each axis once;
+/// the rest at their defaults), or `None` with its refusal printed.
+fn tuple(folding: &exact_forma::Folding, modes: &str) -> Option<usize> {
     let mut pins = Vec::new();
     for pin in modes.split([',', ' ']).filter(|p| !p.is_empty()) {
         match pin.split_once('=') {
@@ -419,14 +428,20 @@ fn eval(folding: &exact_forma::Folding, modes: &str, json: bool) -> ExitCode {
             }
             _ => {
                 eprintln!("contract forma eval: `{pin}`: a mode is `axis=value`, each axis once");
-                return ExitCode::from(2);
+                return None;
             }
         }
     }
-    let Some(tuple) = folding.tuple(&pins) else {
+    let tuple = folding.tuple(&pins);
+    if tuple.is_none() {
         eprintln!("contract forma eval: `{modes}` names an axis or value the design lacks");
-        return ExitCode::from(2);
-    };
+    }
+    tuple
+}
+
+/// Each token's value in `tuple`, as the plan carries it; with `json`, one
+/// object keyed by name, a value's parts beside its text.
+fn eval(folding: &exact_forma::Folding, tuple: usize, json: bool) {
     // A param is read by its full name, in `ir`'s `components` (D15).
     let tokens = folding
         .tokens
@@ -452,7 +467,6 @@ fn eval(folding: &exact_forma::Folding, modes: &str, json: bool) -> ExitCode {
             println!("{} = {}", token.name, token.values[tuple].css());
         }
     }
-    ExitCode::SUCCESS
 }
 
 /// `forma fmt` (LLP 1121 §3): the design in its canonical layout, written

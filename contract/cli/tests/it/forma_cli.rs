@@ -176,7 +176,7 @@ fn check_eval_and_ir_read_the_apps_design() {
 #[test]
 fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
     let dir = app("json", &format!(
-        "{DESIGN}  ink = color(srgb 0.123456 0 0 / 0.25)\n  neutral = oklch(from #808080 l calc(c - 0.2) 40)\n  text.primary = CanvasText\n  space: length = 2.5px\n  caption: type = 400 14px/1.2\n  shade: box-shadow = 0 1px 2px surface.card\nicons\n  icon.home = icon(sf \"house\")\n"
+        "{DESIGN}  ink = color(srgb 0.123456 0 0 / 0.25)\n  neutral = oklch(from #808080 l calc(c - 0.2) 40)\n  leaf = hsl(120 50% 50% / 0.5)\n  vast = lab(100 1e300 -1e300)\n  text.primary = CanvasText\n  space: length = 2.5px\n  caption: type = 400 14px/1.2\n  shade: box-shadow = 0 1px 2px surface.card\nicons\n  icon.home = icon(sf \"house\")\n"
     ));
     let at = dir.to_str().unwrap();
     let (ok, out, err) = contract(&["forma", "eval", "--json", at, "--mode", "dark-style=dim"]);
@@ -193,6 +193,20 @@ fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
         assert!((rgba - 128.0 / 255.0).abs() < 1e-3, "{gray}");
     }
     assert_eq!(gray["fallback"][0], "#808080ff");
+    // The channels Forma mixes, not the bytes of `css`.
+    let leaf = &tokens["leaf"];
+    assert_eq!(leaf["css"], "#40bf4080");
+    for (channel, want) in [0.25, 0.75, 0.25, 0.5].into_iter().enumerate() {
+        let rgba = leaf["rgba"][0][channel].as_f64().unwrap();
+        assert!((rgba - want).abs() < 1e-10, "{leaf}");
+    }
+    // Channels that overflow are still numbers, and agree with the fallback.
+    let vast = &tokens["vast"];
+    assert_eq!(vast["fallback"][0], "#0000ffff");
+    for (channel, want) in [0.0, 0.0, 1.0, 1.0].into_iter().enumerate() {
+        let rgba = vast["rgba"][0][channel].as_f64();
+        assert!(rgba.is_some_and(|v| (v - want).abs() < 1e-10), "{vast}");
+    }
     // The host picks a role's color, so it has only a fallback.
     let label = &tokens["text.primary"];
     assert!(
@@ -208,6 +222,9 @@ fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
     );
     assert_eq!(tokens["icon.home"]["sf"], "house");
     assert!(!contract(&["forma", "eval", at, "--json", "--json"]).0);
+    assert!(contract(&["--help"])
+        .1
+        .contains("[--mode <axis>=<value>] [--json]"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -234,6 +251,9 @@ fn check_and_json_warnings_name_the_declaring_file() {
         );
         assert!(!out.contains("forma-type-fixed"), "{out}");
     }
+    // A refused mode prints its refusal alone.
+    let (ok, _, err) = contract(&["forma", "eval", at, "--json", "--mode", "size=big"]);
+    assert!(!ok && err.starts_with("contract forma eval:"), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
