@@ -287,7 +287,9 @@ impl LayoutJob {
                     let children = &f.children;
                     if index.is_some() {
                         let skipped = parent.skipped?;
-                        if usize::from(skipped) >= children.len() || skipped == u16::MAX {
+                        // Indexing a placement costs several probes. Let a reader of a
+                        // small window stop before it pays for the rest of the list.
+                        if usize::from(skipped) / 16 >= children.len() || skipped == u16::MAX {
                             placed.get_mut(&at)?.as_mut()?.skipped = None;
                             self.index_children(at, children, placed);
                             return Some(placed.get(&node)?.as_ref()?.fragment);
@@ -325,7 +327,7 @@ impl LayoutJob {
         None
     }
 
-    /// Once searches cost a full pass, keep the direct children in the same table.
+    /// Keep the direct children in the same table once a reader has searched far enough.
     /// Another parent can still place a positioned descendant.
     fn index_children(&self, parent: NodeKey, children: &ChildList, placed: &mut Placements) {
         for (i, item) in children.iter().enumerate() {
@@ -361,7 +363,7 @@ impl Located {
 fn searching_past_hidden_children_indexes_siblings_and_keeps_the_same_piece() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, BoxStyle::default());
-    let rows: Vec<_> = (0..5)
+    let rows: Vec<_> = (0..20)
         .map(|_| tree.insert(Some(root), BoxStyle::default()))
         .collect();
     let mut job = LayoutReleases::default().into_job(
@@ -371,7 +373,7 @@ fn searching_past_hidden_children_indexes_siblings_and_keeps_the_same_piece() {
         SolverRegistry::new(|_, _| unreachable!("reading a published layout")),
     );
     // The two outer rows are in reverse order, each in two pieces.
-    let pieces = [(4, 0), (4, 1), (0, 0), (0, 1), (3, 0)].map(|(row, index)| {
+    let pieces = [(19, 0), (19, 1), (0, 0), (0, 1), (18, 0)].map(|(row, index)| {
         job.arena().insert(Fragment {
             node: rows[row],
             index,
@@ -394,18 +396,20 @@ fn searching_past_hidden_children_indexes_siblings_and_keeps_the_same_piece() {
         .insert(root, (Default::default(), Solver::Block, layout));
     // A layout accepted for a row itself takes precedence over the parent's placement.
     let own = job.arena().insert(Fragment {
-        node: rows[3],
+        node: rows[18],
         ..Default::default()
     });
     job.state
         .accepted_roots
-        .insert(rows[3], (Default::default(), Solver::Block, own));
-    assert_eq!(job.accepted_fragment(rows[1]), None);
-    assert!(!job.state.placed.borrow().contains_key(&rows[4]));
-    assert_eq!(job.accepted_fragment(rows[2]), None);
-    assert!(job.state.placed.borrow().contains_key(&rows[4]));
-    assert_eq!(job.accepted_fragment(rows[3]), Some(own));
-    for (row, piece) in [(4, 1), (0, 2)] {
+        .insert(rows[18], (Default::default(), Solver::Block, own));
+    for &row in &rows[1..=16] {
+        assert_eq!(job.accepted_fragment(row), None);
+    }
+    assert!(!job.state.placed.borrow().contains_key(&rows[19]));
+    assert_eq!(job.accepted_fragment(rows[17]), None);
+    assert!(job.state.placed.borrow().contains_key(&rows[19]));
+    assert_eq!(job.accepted_fragment(rows[18]), Some(own));
+    for (row, piece) in [(19, 1), (0, 2)] {
         assert_eq!(job.accepted_fragment(rows[row]), Some(pieces[piece]));
     }
 }
