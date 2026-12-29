@@ -539,21 +539,26 @@ impl<
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
     /// it goes on from that node's place in the page.
     pub fn tab(&mut self, back: bool) {
-        let order = self.snapshot.all_reading_order();
-        let place = |node: u32| {
-            let rank = self.tab_index(node).filter(|&index| index > 0);
-            let at = order.iter().position(|&other| other == node)?;
-            Some((rank.unwrap_or(i64::MAX), at))
-        };
-        let mut stops: Vec<((i64, usize), u32)> = self
-            .stops(true)
-            .iter()
-            .filter_map(|&(node, _)| Some((place(node)?, node)))
-            .collect();
+        let targets: super::focus::NodeSet =
+            self.stops(true).into_iter().map(|(id, _)| id).collect();
+        let mut stops = Vec::with_capacity(targets.len());
+        let mut from = None;
+        for (at, node) in self.snapshot.all_reading_order().into_iter().enumerate() {
+            let stop = targets.contains(&node);
+            if stop || self.focus == Some(node) {
+                let rank = self.tab_index(node).filter(|&index| index > 0);
+                let place = (rank.unwrap_or(i64::MAX), at);
+                if stop {
+                    stops.push((place, node));
+                }
+                if self.focus == Some(node) {
+                    from = Some(place);
+                }
+            }
+        }
         stops.sort_unstable();
         #[cfg(feature = "toggles")]
         self.radio_stops(&mut stops, back);
-        let from = self.focus.and_then(place);
         let next = match (from, back) {
             (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
             (Some(from), true) => stops.iter().rfind(|stop| stop.0 < from).or(stops.last()),
