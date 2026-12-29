@@ -59,7 +59,7 @@ fn start_falls_on_the_next_tick_and_continue_on_a_song_position() {
         let at = 25. * f64::from(i);
         midi.receive("keys", at, &[(at, vec![0xf8])]).unwrap();
     }
-    midi.receive("keys", 1500., &[(1500., vec![0xfa])]).unwrap();
+    midi.receive("keys", 1505., &[(1505., vec![0xfa])]).unwrap();
     let start = |at, beat| Heard::Start { at, beat };
     assert_eq!(midi.heard, [start(1525., 0.)]);
     let follow = midi.follow.as_ref().unwrap();
@@ -70,6 +70,9 @@ fn start_falls_on_the_next_tick_and_continue_on_a_song_position() {
     let late = [(1510., vec![0xf8]), (1505., vec![0xf8])];
     assert!(midi.receive("keys", 1510., &late).is_err());
     assert_eq!(midi.follow.as_ref().unwrap().position(), 0.);
+    // Nor is one that is older than the Start before it.
+    let old = [(1502., vec![0xf8])];
+    assert!(midi.receive("keys", 1510., &old).is_err());
 
     let mut hear = |at, bytes: &[&[u8]]| {
         let packets: Vec<_> = bytes.iter().map(|b| (at, b.to_vec())).collect();
@@ -133,16 +136,36 @@ fn a_note_that_is_handed_ends() {
     let mut midi = host();
     let place = |beat| (beat, 128);
     midi.note(&note(), place(0.), (0., 250.), None).unwrap();
-    // The same key again ends the first note there.
+    // The same key again ends the first note there, until it is taken back.
     midi.note(&note(), place(1.), (100., 350.), None).unwrap();
     assert_eq!(times(&midi, &OFF), [100., 350.]);
     midi.retract(20., false);
     assert_eq!(
         (times(&midi, &ON), times(&midi, &OFF)),
-        (vec![0.], vec![100.])
+        (vec![0.], vec![250.])
     );
     midi.retract(40., true);
     assert_eq!(times(&midi, &OFF), [40.]);
+}
+
+/// A step that an edit puts before another one changes that one's place in the track.
+#[test]
+fn a_handed_note_whose_step_has_moved_is_sent_once() {
+    let mut midi = host();
+    midi.note(&note(), (1., 128), (500., 750.), None).unwrap();
+    midi.retract(470., false);
+    midi.note(&note(), (1., 129), (500., 750.), Some(470.))
+        .unwrap();
+    assert_eq!(times(&midi, &ON), [500.]);
+}
+
+#[test]
+fn a_full_record_ends_its_clock() {
+    let mut midi = host();
+    midi.clock_to("synth", 0., 0.);
+    assert!(midi.ticks(segment(0., 0., 125.), 2e6).is_err());
+    midi.retract(40., true);
+    assert_eq!(times(&midi, &[0xfc]), [80.]);
 }
 
 #[test]
@@ -156,8 +179,15 @@ fn an_edit_sends_a_handed_note_once() {
     midi.note(&note(), (2., 128), (980., 1230.), Some(960.))
         .unwrap();
     assert_eq!(times(&midi, &ON), [500., 1000.]);
-    // Another step on that beat is another note.
-    midi.note(&note(), (2., 129), (980., 1230.), Some(960.))
+    // Another key on that beat is another note.
+    let other = Note { key: 38, ..note() };
+    midi.note(&other, (2., 129), (980., 1230.), Some(960.))
         .unwrap();
-    assert_eq!(times(&midi, &ON), [500., 1000., 980.]);
+    assert_eq!(times(&midi, &[0x99, 38, 100]), [980.]);
+    // So is the same key of two tracks that the edit adds.
+    for id in [256, 384] {
+        midi.note(&note(), (2.1, id), (990., 1230.), Some(960.))
+            .unwrap();
+    }
+    assert_eq!(times(&midi, &ON), [500., 1000., 990., 990.]);
 }

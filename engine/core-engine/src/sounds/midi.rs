@@ -41,8 +41,8 @@ pub(super) type Place = (f64, u32);
 #[derive(Clone, PartialEq)]
 enum Part {
     On(Place),
-    /// With the time of its note-on.
-    Off(f64),
+    /// With the time of its note-on, and its own where no later note of its key cuts it short.
+    Off(f64, f64),
     /// By its number, 24 to a beat.
     Tick(i64),
     Start,
@@ -72,6 +72,8 @@ pub(crate) struct Midi {
     /// What a request for access answers.
     answer: &'static str,
     sent: Vec<Message>,
+    /// How many of `sent` the last retraction left.
+    kept: usize,
     sender: Option<Sender>,
     /// When the last Stop was sent. No later clock starts before it.
     floor: f64,
@@ -105,6 +107,7 @@ impl Midi {
             ports,
             answer: "granted",
             sent: Vec::new(),
+            kept: 0,
             sender: None,
             floor: 0.,
             follow: None,
@@ -178,6 +181,16 @@ impl Midi {
         self.ports.access == "granted" && connected(&self.ports.outputs, id)
     }
 
+    /// Ends a run: what it sent and issued is no beat of the next one.
+    pub(super) fn end_run(&mut self) {
+        for m in &mut self.sent {
+            if let Part::On((beat, _)) = &mut m.part {
+                *beat = f64::NEG_INFINITY;
+            }
+        }
+        self.issued.clear();
+    }
+
     /// Follows no clock.
     pub(super) fn unfollow(&mut self) {
         self.follow = None;
@@ -228,44 +241,52 @@ impl Midi {
         (on, off): (f64, f64),
         edit: Option<f64>,
     ) -> Result<(), Failure> {
-        let handed = |m: &Message, now| m.at >= now && m.part == Part::On(place);
-        if edit.is_some_and(|now| self.sent.iter().any(|m| handed(m, now))) {
-            return Ok(());
-        }
         let key = |status| vec![status | note.channel, note.key];
         let (mut start, mut end) = (key(0x90), key(0x80));
+        // An edit can move a step to another place in its track, so its key tells it too.
+        let handed = |m: &Message, now| {
+            let Part::On((beat, step)) = m.part else {
+                return false;
+            };
+            let same = step == place.1 || m.port == note.output && m.bytes.starts_with(&start);
+            m.at >= now && beat == place.0 && same
+        };
+        let mut kept = self.sent.iter().take(self.kept);
+        if edit.is_some_and(|now| kept.any(|m| handed(m, now))) {
+            return Ok(());
+        }
         start.push(note.velocity);
         end.push(0);
         // The same key sounds once: its earlier note ends where this one begins.
         for m in &mut self.sent {
-            let cut = matches!(m.part, Part::Off(began) if began <= on) && m.at > on;
+            let cut = matches!(m.part, Part::Off(began, _) if began <= on) && m.at > on;
             if cut && m.port == note.output && m.bytes == end {
                 m.at = on;
             }
         }
         self.push(&note.output, start, on, Part::On(place))?;
-        self.push(&note.output, end, off.max(on), Part::Off(on))
+        let off = off.max(on);
+        self.push(&note.output, end, off, Part::Off(on, off))
     }
 
     /// Takes back what is not handed at `now`, except the end of a note that is. A `stop` brings
-    /// that forward.
+    /// that forward; else it is where it was before the notes that are taken back cut it short.
     pub(super) fn retract(&mut self, now: f64, stop: bool) {
         let held = now + HOLD;
         self.sent.retain_mut(|m| match m.part {
             _ if m.at <= held => true,
-            Part::Off(on) if on <= held => {
-                if stop {
-                    m.at = now.max(on);
-                }
+            Part::Off(on, off) if on <= held => {
+                m.at = if stop { now.max(on) } else { off };
                 true
             }
-            Part::On(_) | Part::Off(_) => false,
+            Part::On(_) | Part::Off(..) => false,
             _ => true,
         });
         self.retract_clock(held);
         if stop {
             self.stop_clock(now);
         }
+        self.kept = self.sent.len();
     }
 
     fn retract_clock(&mut self, held: f64) {
@@ -322,10 +343,21 @@ impl Midi {
         let Some(mut sender) = self.sender.take() else {
             return Ok(());
         };
+        let result = self.send_ticks(&mut sender, anchor, end);
+        self.sender = Some(sender);
+        result
+    }
+
+    fn send_ticks(
+        &mut self,
+        sender: &mut Sender,
+        anchor: Segment,
+        end: f64,
+    ) -> Result<(), Failure> {
         loop {
             let at = anchor.time(sender.tick as f64 / 24.);
             if at >= end {
-                break;
+                return Ok(());
             }
             if at >= self.floor {
                 if !sender.started && sender.tick >= 0 {
@@ -337,8 +369,6 @@ impl Midi {
             }
             sender.tick += 1;
         }
-        self.sender = Some(sender);
-        Ok(())
     }
 
     /// Hears clock messages that `input` stamped, in order, up to `now`.
@@ -353,7 +383,7 @@ impl Midi {
         }
         let follow = self.follow.as_mut().filter(|f| f.input == input);
         let follow = follow.ok_or("No sequence follows this MIDI input (`clock=`)")?;
-        let mut last = follow.last_tick().unwrap_or(0.);
+        let mut last = follow.last;
         for (at, bytes) in packets {
             if !(last..=now).contains(at) {
                 return Err("MIDI messages arrive in the order of their times");
@@ -368,6 +398,7 @@ impl Midi {
             }
             last = *at;
         }
+        follow.last = last;
         self.heard.extend(follow.feed(packets));
         if !packets.is_empty() {
             self.horizon = now + BATCH + HOLD;

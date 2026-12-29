@@ -332,6 +332,7 @@ impl Voices {
         self.retract(now, Cut::Stop, ops);
         #[cfg(exact_engine_development)]
         if let Some(midi) = &mut self.midi {
+            midi.end_run();
             midi.unfollow();
         }
     }

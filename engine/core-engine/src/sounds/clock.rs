@@ -47,6 +47,8 @@ pub(super) struct Follow {
     /// Where the last Stop held the clock, in beats.
     pub(super) held: Option<f64>,
     last_tick: Option<f64>,
+    /// The last message's stamp.
+    pub(super) last: f64,
     /// The latest anchor or start, for `exactTransport`'s answer.
     pub(super) seen: Option<Segment>,
 }
@@ -65,13 +67,9 @@ impl Follow {
             spp: None,
             held: None,
             last_tick: None,
+            last: 0.0,
             seen: None,
         }
-    }
-
-    /// The last tick's stamp.
-    pub(super) fn last_tick(&self) -> Option<f64> {
-        self.last_tick
     }
 
     /// The beat the ticks counted since Start reached (`from` before one).

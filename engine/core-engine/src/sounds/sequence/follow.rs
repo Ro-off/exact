@@ -48,7 +48,7 @@ impl Voices {
     fn restart(&mut self, now: f64, cut: Cut, ops: &mut Vec<Op>) {
         self.retract(now, cut, ops);
         let midi = self.midi.as_deref_mut().unwrap();
-        midi.issued.clear();
+        midi.end_run();
         for voice in &mut self.voices {
             voice.beat = voice.beat.map(|_| f64::NEG_INFINITY);
         }
@@ -112,10 +112,17 @@ impl Voices {
             return Ok(());
         };
         let end = midi.horizon.max(playing.until);
+        // An edit can move a step to another place in its track, so it leaves out what has started
+        // by the beat alone.
+        let started = midi.issued.iter().filter(|_| edit.is_some());
+        let started = started.map(|((beat, _), _)| *beat);
+        let started = started.fold(f64::NEG_INFINITY, f64::max);
         let mut hits = playing.hits(playing.until, end, None)?;
         hits.retain(|(_, beat, step)| {
             let place = (*beat, step.id);
-            *beat >= floor && midi.issued.iter().all(|(issued, _)| *issued != place)
+            *beat >= floor
+                && *beat > started
+                && midi.issued.iter().all(|(issued, _)| *issued != place)
         });
         let new = hits.iter().map(|(at, beat, step)| ((*beat, step.id), *at));
         midi.issued.extend(new);

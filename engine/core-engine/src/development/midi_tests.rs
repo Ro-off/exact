@@ -37,7 +37,10 @@ component App:
   state out = ""
   resource midi = exactMIDI() as shape Ports
   resource position = exactTransport() as shape Position
-  derive steps = [Step(beat={beat}, src="{src}", gain=level, group="", note=36, velocity=100, channel=9, duration=0.25, haptic="")]
+  state long = 0.25
+  state more = false
+  derive hit = Step(beat={beat}, src="{src}", gain=level, group="", note=36, velocity=100, channel=9, duration=long, haptic="")
+  derive steps = more ? [Step(beat=0.75, src="", gain=1, group="", note=40, velocity=100, channel=9, duration=0.1, haptic=""), hit] : [hit]
   action toggle:
     playing = !playing
   action ask:
@@ -48,6 +51,10 @@ component App:
     tempo = 60
   action softer:
     level = 0.5
+  action hold:
+    long = 1.5
+  action add:
+    more = true
   action alone:
     clock = ""
   action send:
@@ -59,6 +66,7 @@ component App:
       text `${{position.state}} ${{position.reason}}`
       text `${{position.clock}} ${{midi.state}} ${{midi.inputs.length}} ${{midi.outputs.length}}`
       text `${{position.bpm}} ${{position.anchorAt}}`
+      text `${{position.anchorBeat}}`
       button "a" press=toggle testId="toggle"
       button "b" press=ask testId="ask"
       button "c" press=countIn testId="countIn"
@@ -66,6 +74,8 @@ component App:
       button "e" press=softer testId="softer"
       button "f" press=alone testId="alone"
       button "g" press=send testId="send"
+      button "h" press=hold testId="hold"
+      button "i" press=add testId="add"
 "#
     );
     write("app.contract", source.as_bytes());
@@ -128,7 +138,7 @@ const ON: [u8; 3] = [0x99, 36, 100];
 const BEAT: &str = "assets/beat.wav";
 
 #[test]
-fn a_clock_starts_stops_and_continues_the_sequence() {
+fn a_clock_starts_and_stops_the_sequence() {
     let (_dir, app) = compile(1., 0., BEAT);
     let mut engine = open(&app, &["countIn", "toggle"]);
     let screen = engine.screen().unwrap();
@@ -149,6 +159,40 @@ fn a_clock_starts_stops_and_continues_the_sequence() {
     assert_eq!(press(&mut engine, "toggle"), Verdict::Accepted);
     let screen = engine.screen().unwrap();
     assert_eq!(screen[..2], ["stopped gate", "internal granted 1 1"]);
+}
+
+/// Continue goes on from where Stop left the clock, or from the Song Position after it.
+#[test]
+fn a_clock_continues_where_it_stopped_or_at_a_song_position() {
+    let (_dir, app) = compile(1., 0., BEAT);
+    let mut engine = open(&app, &["toggle"]);
+    clock(&mut engine, 125., 500.);
+    let position = |engine: &CoreEngine| {
+        let screen = engine.screen().unwrap();
+        (screen[0].clone(), screen[2].clone(), screen[3].clone())
+    };
+    let is = |state: &str, at: &str, beat: &str| (state.into(), at.into(), beat.into());
+    hear(&mut engine, &[0xfa]);
+    clock(&mut engine, 125., 300.);
+    hear(&mut engine, &[0xfc]);
+    assert_eq!(position(&engine).0, "waiting clock");
+    clock(&mut engine, 125., 200.);
+    assert_eq!(starts(&engine), [520.]);
+    // The clock stopped after 15 ticks, so beat 1 is 9 ticks after Continue's.
+    hear(&mut engine, &[0xfb]);
+    assert_eq!(position(&engine), is("playing ", "125 1020", "0.625"));
+    clock(&mut engine, 125., 300.);
+    near(&played(&engine), &[520., 1200.]);
+    // Song Position 6 is a beat and a half.
+    for bytes in [&[0xfc][..], &[0xf2, 6, 0], &[0xfb]] {
+        hear(&mut engine, bytes);
+    }
+    assert_eq!(position(&engine), is("playing ", "125 1320", "1.5"));
+    clock(&mut engine, 125., 300.);
+    near(&played(&engine), &[520., 1200., 1560.]);
+    assert!(engine
+        .sent_midi("synth", &ON, Some(played(&engine)[2]))
+        .unwrap());
 }
 
 /// Start is stamped before its delivery, and the beat on it still plays.
@@ -320,6 +364,68 @@ fn a_step_without_a_sound_sends_its_note() {
     advance(&mut engine, 700.);
     assert!(on(&engine, 1512.5));
     assert!(engine.sequence_hits().unwrap().is_empty());
+}
+
+/// A note that overlaps the next one on its key ends there, and only there.
+#[test]
+fn a_note_keeps_its_length_when_an_edit_moves_the_next_one() {
+    let (_dir, app) = compile(1., 0., "");
+    let mut engine = open(&app, &["alone", "hold", "toggle"]);
+    let off =
+        |engine: &CoreEngine, at| engine.sent_midi("synth", &[0x89, 36, 0], Some(at)).unwrap();
+    assert!(off(&engine, 480.));
+    advance(&mut engine, 100.);
+    // The next note moves from 480 to 100 + 791.7, and the first one lasts 720.
+    assert_eq!(press(&mut engine, "slower"), Verdict::Accepted);
+    assert!(off(&engine, 720.) && !off(&engine, 480.));
+}
+
+/// The note that a stop leaves with the output is not the restarted sequence's.
+#[test]
+fn an_edit_after_a_restart_loses_no_note() {
+    let (_dir, app) = compile(1., 0., "");
+    let mut engine = open(&app, &["alone", "toggle"]);
+    advance(&mut engine, 440.);
+    for id in ["toggle", "toggle"] {
+        assert_eq!(press(&mut engine, id), Verdict::Accepted);
+    }
+    advance(&mut engine, 10.);
+    assert_eq!(press(&mut engine, "softer"), Verdict::Accepted);
+    for at in [480., 440., 920.] {
+        assert!(engine.sent_midi("synth", &ON, Some(at)).unwrap(), "{at}");
+    }
+}
+
+/// The same for a second Start, one slow tick after the first.
+#[test]
+fn an_edit_after_a_second_start_loses_no_note() {
+    let (_dir, app) = compile(1., 0., "");
+    let mut engine = open(&app, &["toggle"]);
+    clock(&mut engine, 40., 1000.);
+    hear(&mut engine, &[0xfa]);
+    advance(&mut engine, 62.5);
+    hear(&mut engine, &[0xf8]);
+    hear(&mut engine, &[0xfa]);
+    assert_eq!(press(&mut engine, "softer"), Verdict::Accepted);
+    for at in [1062.5, 1125.] {
+        assert!(engine.sent_midi("synth", &ON, Some(at)).unwrap(), "{at}");
+    }
+}
+
+/// A step that is put before another one leaves the beat that has just played alone.
+#[test]
+fn an_edit_on_a_beat_that_moves_its_step_plays_it_once() {
+    let (_dir, app) = compile(1., 0., BEAT);
+    let mut engine = open(&app, &["toggle"]);
+    hear(&mut engine, &[0xfa]);
+    assert_eq!(press(&mut engine, "add"), Verdict::Accepted);
+    assert_eq!(starts(&engine), [0.]);
+
+    let (_dir, app) = compile(1., 0., "");
+    let engine = open(&app, &["alone", "toggle", "add"]);
+    // A second note at 0 would end the first one there.
+    let off = |at| engine.sent_midi("synth", &[0x89, 36, 0], Some(at)).unwrap();
+    assert!(off(120.) && !off(0.));
 }
 
 /// The clock out that begins late begins at the beat the sequence has reached.
