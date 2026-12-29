@@ -116,9 +116,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     use fold_seeds::{CLOCK, STRIPS};
     let reports = include_str!("../../swift/Reports.swift");
     let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
-        ..reports
-            .find("extension SessionView: UIScrollViewDelegate")
-            .unwrap()];
+        ..reports.find("@MainActor func reportDirectOffset").unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
     let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
     let clip = clip.split_once("\n\"#").unwrap().0;
@@ -127,6 +125,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         format!("typealias ReportingScrollBase = EndRevealScroll\n\n{completion}\n{clip}\n{axis}");
     let backing = axis.replace("stripClipWidth(s as UIView, port.width)", "port.width");
     assert_ne!(backing, axis);
+    let fitted = exact_apple_tool::build::emit_fitted_axis("entry.route == 3", true);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
     let short = include_str!("navigation/ShortPages.swift");
@@ -181,7 +180,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let visibility = exact_apple_tool::build::wakelock::visibility_sources();
@@ -370,6 +369,12 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "a taller port left its page under the bar",
         ),
         (
+            "missing_fitted_bounce",
+            "return fittedAxis(host, route, id) == 2",
+            "return false",
+            "a painted fitted sheet swallowed upward drags",
+        ),
+        (
             "retired_bounce",
             "port?.clearsBar = false",
             "",
@@ -541,4 +546,69 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
             res.status
         );
     }
+}
+
+#[test]
+fn resource_preference_follows_trait_changes_at_fixed_size() {
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-version"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let version = String::from_utf8(sdk.stdout).unwrap();
+    if version
+        .trim()
+        .split('.')
+        .next()
+        .unwrap()
+        .parse::<u32>()
+        .unwrap()
+        < 27
+    {
+        eprintln!("the resource usage trait requires the iOS 27 SDK");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("ResourceUsageProbe");
+    let compiled = Command::new("xcrun")
+        .current_dir(repo_root().join("apple"))
+        .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+        .args(["-swift-version", "5", "-target", &sim_target()])
+        .args([
+            "swift/ViewportPreferences.swift",
+            "resource-usage/ResourceUsage.swift",
+            "tool/tests/navigation/ResourceUsageProbe.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let owned;
+    let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
+        Ok(id) => id,
+        Err(_) => {
+            let Some(device) = own_simulator::create(Path::new("xcrun"), "iPhone 18 Pro") else {
+                eprintln!("no iOS simulator runtime available, verified compilation only");
+                return;
+            };
+            owned = device;
+            owned.udid.clone()
+        }
+    };
+    let result = exact_apple_tool::simulator::simctl_output(
+        &["spawn", &id, binary.to_str().unwrap()],
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("Reduced resource usage passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

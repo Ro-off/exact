@@ -37,8 +37,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
+/// Default macOS deployment target when `app.json` omits `host.macos.minimumOS`.
 pub const DEFAULT_MIN_OS: &str = "14.0";
+const MINIMUM_OS_HELP: &str =
+    "The Mac host requires macOS 14.0 or later. Set host.macos.minimumOS to a version string such as \"14.0\" or omit the key.";
 
 /// Default window geometry when `app.json` omits `host.macos.window`.
 pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
@@ -143,6 +145,8 @@ pub struct MacosAppConfig {
     #[serde(default)]
     pub accessory: bool,
     #[serde(default)]
+    pub automatic_activation: bool,
+    #[serde(default)]
     pub store: bool,
     /// Bundle the stdio helper for a store that serves local MCP sessions.
     #[serde(default)]
@@ -179,7 +183,9 @@ pub struct MacosAppConfig {
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
     #[serde(default)]
-    pub document: Option<DocumentConfig>,
+    pub documents: Vec<DocumentConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) viewers: BTreeMap<String, document::Viewer>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
@@ -220,10 +226,13 @@ impl MacosAppConfig {
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
-        Self::load_mapped(app_dir, None)
+        Self::load_mapped(app_dir, None).map_err(|r| r.message)
     }
 
-    fn load_mapped(app_dir: &Path, map: Option<&contract::SourceMap>) -> Result<Self, String> {
+    fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
         let fallback_slug = app_dir
             .file_name()
             .and_then(|s| s.to_str())
@@ -236,19 +245,39 @@ impl MacosAppConfig {
         if !manifest_path.is_file() {
             return Ok(Self::defaults_for(fallback_slug));
         }
-        let text = std::fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-        Self::parse_json(&text, fallback_slug)
+        let text = std::fs::read_to_string(&manifest_path).map_err(|e| {
+            admit::keyed(
+                "host.macos.manifest",
+                format!("read {}: {e}", manifest_path.display()),
+            )
+        })?;
+        Self::parse_manifest(&text, fallback_slug)
     }
 
     /// Parse `app.json` contents with deterministic defaults for omitted fields.
     pub fn parse_json(text: &str, fallback_slug: &str) -> Result<Self, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| format!("parse app.json: {e}"))?;
+        Self::parse_manifest(text, fallback_slug).map_err(|r| r.message)
+    }
+
+    fn parse_manifest(text: &str, fallback_slug: &str) -> Result<Self, MacosAdmissionRefusal> {
+        let value = serde_json::from_str(text)
+            .map_err(|e| admit::keyed("host.macos.manifest", format!("parse app.json: {e}")))?;
         Self::from_value(&value, fallback_slug)
     }
 
-    fn from_value(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
+    fn from_value(
+        value: &serde_json::Value,
+        fallback_slug: &str,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::settings(value, fallback_slug)
+            .map_err(|e| admit::keyed("host.macos.manifest", e))?;
+        config
+            .read_viewers(value)
+            .map_err(|e| admit::keyed("file_handlers", e))?;
+        Ok(config)
+    }
+
+    fn settings(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
         let mut config = Self::defaults_for(fallback_slug);
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
@@ -266,12 +295,14 @@ impl MacosAppConfig {
             (field("id"), &mut config.bundle_id),
             (field("version"), &mut config.version),
             (build_number, &mut config.build_number),
-            (&macos["minimumOS"], &mut config.minimum_os),
             (&value["lang"], &mut config.lang),
         ] {
             if let Some(text) = source.as_str().filter(|s| !s.trim().is_empty()) {
                 *target = text.to_owned();
             }
+        }
+        if let Some(version) = macos.get("minimumOS") {
+            config.minimum_os = version.as_str().ok_or(MINIMUM_OS_HELP)?.to_owned();
         }
         if let Some(number) = build_number.as_u64() {
             config.build_number = number.to_string();
@@ -297,10 +328,11 @@ impl MacosAppConfig {
         }
         if let Some(policy) = macos.get("activationPolicy") {
             let policy = policy.as_str();
-            reject_if!(!matches!(policy, Some("regular" | "accessory")) =>
-                "host.macos.activationPolicy must be regular or accessory");
-            config.accessory = policy == Some("accessory");
-            reject_if!(config.accessory && launches_documents(value) =>
+            reject_if!(!matches!(policy, Some("regular" | "accessory" | "automatic")) =>
+                "host.macos.activationPolicy must be regular, accessory or automatic");
+            config.automatic_activation = policy == Some("automatic");
+            config.accessory = config.automatic_activation || policy == Some("accessory");
+            reject_if!(!config.automatic_activation && config.accessory && launches_documents(value) =>
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
@@ -336,11 +368,18 @@ impl MacosAppConfig {
             .map(WorkspaceConfig::deserialize)
             .transpose()
             .map_err(|e| format!("invalid host.macos.workspace: {e}"))?;
-        config.document = macos
-            .get("document")
-            .map(DocumentConfig::deserialize)
-            .transpose()
-            .map_err(|e| format!("invalid host.macos.document: {e}"))?;
+        if let Some(value) = macos.get("document") {
+            let rows = value
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(value));
+            reject_if!(rows.is_empty() => "List at least one host.macos.document type or omit document.");
+            config.documents = rows
+                .iter()
+                .map(DocumentConfig::deserialize)
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("invalid host.macos.document: {e}"))?;
+        }
         if let Some(win) = macos.get("window") {
             let w = &mut config.window;
             let size = |key: &str, fallback| win[key].as_f64().unwrap_or(fallback);
@@ -400,6 +439,7 @@ impl MacosAppConfig {
             window: DEFAULT_WINDOW,
             named_windows: Default::default(),
             accessory: false,
+            automatic_activation: false,
             store: false,
             mcp_relay: false,
             rust_package: None,
@@ -410,7 +450,8 @@ impl MacosAppConfig {
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,
-            document: None,
+            documents: Vec::new(),
+            viewers: BTreeMap::new(),
             worker_engine: default_worker_engine(),
             uniform: false,
             keyboard_navigation: false,
@@ -434,7 +475,19 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
+    fn deployment_target(&self) -> Result<[u32; 3], String> {
+        let mut version = [0; 3];
+        for (i, part) in self.minimum_os.split('.').enumerate() {
+            reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");
+            let slot = version.get_mut(i).ok_or(MINIMUM_OS_HELP)?;
+            *slot = part.parse().map_err(|_| MINIMUM_OS_HELP)?;
+        }
+        reject_if!(version[0] < 14 => "{MINIMUM_OS_HELP}");
+        Ok(version)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        self.deployment_target()?;
         reject_if!(self.name.trim().is_empty() =>
             "app name must be nonempty; set `name` in app.json");
         let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
@@ -457,8 +510,14 @@ impl MacosAppConfig {
         if let Some(workspace) = &self.workspace {
             workspace.validate()?;
         }
-        if let Some(document) = &self.document {
+        let mut types = std::collections::BTreeSet::new();
+        let mut extensions = std::collections::BTreeSet::new();
+        for document in &self.documents {
             document.validate()?;
+            reject_if!(!types.insert(document.identifier.to_ascii_lowercase()) =>
+                "Declare host.macos.document type {:?} only once.", document.identifier);
+            reject_if!(!extensions.insert(document.extension.to_ascii_lowercase()) =>
+                "Declare host.macos.document extension {:?} only once.", document.extension);
         }
         for (name, sizes) in &self.named_windows {
             sizes.validate_at(&format!("host.macos.window.named.{name}"))?;

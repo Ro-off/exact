@@ -1,11 +1,17 @@
+#[path = "again_tests.rs"]
+mod again_tests;
 #[path = "gradient_tests.rs"]
 mod gradients;
+#[path = "parts_tests.rs"]
+mod parts;
 #[path = "picture_tests.rs"]
 mod pictures;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
 mod tiles;
+#[path = "whole_tests.rs"]
+mod whole;
 
 use crate::{
     atlas::{Atlas, MaskKey},
@@ -420,6 +426,7 @@ fn page(items: Vec<Item>) -> Page {
         groups,
         fades,
         apart: vec![],
+        lacks: vec![],
     }
 }
 
@@ -543,8 +550,9 @@ fn a_box_that_covers_the_screen_becomes_the_clear_colour() {
         change(&mut quad);
         quad
     };
-    let hidden = (vec![(2, 3)], [0., 0., 1.]);
-    let shown = (vec![(0, 3)], [1.; 3]);
+    // The first instance that is drawn, and the colour.
+    let hidden = (2, [0., 0., 1.]);
+    let shown = (0, [1.; 3]);
     for (cover, scrolled, expected) in [
         (cover, 0, &hidden),
         (cover, 1, &hidden),
@@ -574,7 +582,7 @@ fn a_box_that_covers_the_screen_becomes_the_clear_colour() {
             _ => None,
         });
         assert_eq!(
-            (drawn(&frame), clear.unwrap()),
+            (drawn(&frame)[0].0, clear.unwrap()),
             *expected,
             "{cover:?} {scrolled}"
         );
@@ -858,7 +866,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
     ];
     // Chrome drew the text in Inter, which has the character.
     let style = FontStyle::default();
-    let font = BundledShaper::default().fallback("Ω", &style, Lang(0))[0].1;
+    let font = BundledShaper::default().fallback("ệ", &style, Lang(0))[0].1;
     for (size, thickness, parts) in chrome {
         let style = FontStyle {
             font,

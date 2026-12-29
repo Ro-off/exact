@@ -50,7 +50,24 @@ pub fn placement_seeds(read: impl Fn(&str) -> String) -> Vec<(&'static str, Seed
     let (side, named) = ("PopoverSide.swift", "PopoverAnchor.swift");
     let sides = side_seeds(&read(side)).into_iter().map(|seed| (side, seed));
     let boxes = named_box_seeds(&read(named)).into_iter();
-    sides.chain(boxes.map(|seed| (named, seed))).collect()
+    let file = "PopoverRect.swift";
+    let rect = read(file);
+    let rects = [
+        (
+            "bounds",
+            rect.replace("local.offsetBy(dx: bounds.minX, dy: bounds.minY)", "bounds"),
+            "word bounds",
+        ),
+        (
+            "once",
+            rect.replace("shown != popover.sourceRect", "false"),
+            "resized sidebar",
+        ),
+    ];
+    sides
+        .chain(boxes.map(|seed| (named, seed)))
+        .chain(rects.into_iter().map(|seed| (file, seed)))
+        .collect()
 }
 
 /// Mutations of the named box's file with the check that refuses each.
@@ -105,12 +122,17 @@ fn release_apps_open_a_menu_and_a_panel_with_position_area() -> Result<()> {
   state result = "ready"
   action save:
     result = "saved"
+  action reset:
+    result = "ready"
   view:
     column width="100%" height="100%" align-items="center" justify-content="center":
       button "Actions" popovertarget="actions"
-      text result
+      text result anchor-name="--result"
       column id="actions" popover="auto" role="menu" position-area="right span-bottom":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+      button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu" position-anchor="--result" position-area="bottom":
+        button "Reset" press=reset popovertarget="more" popovertargetaction="hide"
 "#;
     // UIKit opens this panel above the word on its own. The press picks the other side.
     let panel = r#"component App:
@@ -151,6 +173,10 @@ final class Observe: XCTestCase {{
     XCTAssertTrue(menu.buttons["Save"].waitForExistence(timeout: 10))
     menu.buttons["Save"].tap()
     XCTAssertTrue(menu.staticTexts["saved"].waitForExistence(timeout: 10))
+    menu.buttons["More"].tap()
+    XCTAssertTrue(menu.buttons["Reset"].waitForExistence(timeout: 10))
+    menu.buttons["Reset"].tap()
+    XCTAssertTrue(menu.staticTexts["ready"].waitForExistence(timeout: 10))
     let app = XCUIApplication(bundleIdentifier: "{}")
     app.launch()
     let word = app.buttons["Word"]

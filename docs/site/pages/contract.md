@@ -820,7 +820,7 @@ component Recipe(name: string):
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - To edit a draft on a second screen, indent its route under the editor. In the editor, [provide](#provide-and-inject) the draft and its edit action. In the second screen, inject them as `draft: string` and `change: action(string)`, then write `input value=draft input=change aria-label="Meaning"`. Open it with `nav = push(nav, path("meaning"))`. For a link, set `navigate=follow` on the navigation root and have `follow(url: string)` call `nav = push(nav, url)` to stay in the same session. Each edit reaches the editor immediately. Back keeps the draft until the editor itself closes.
 - The outlet uses the parent’s bindings when the child or a component inside it needs an input that has no default and no other provider. The parent must be able to open on its own. If a push or replacement opens the child without its parent immediately below it, the child gets a fresh draft. It uses the editor’s query defaults and cannot edit a card farther down the stack.
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep [tasks](#timers) and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep resources that read another resource in the root, and [tasks](#timers) there or in [a component on the screen](#pause-while-a-page-is-covered) (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -859,9 +859,11 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
 
+Other sites can add query parameters to a web address, such as `?utm_source=mail`. On the web, and when a Universal Link or an App Link opens the app, the page opens without the parameters that the app does not declare. A location that the app writes and a link with a custom scheme are refused when they have one.
+
 On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, run `exact dev ios` with a CLI built from an Exact checkout or build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, `splitCollapsed` works in `exact dev ios` and stamped apps. To use `paneHidden`, `showPane` or `hidePane`, [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
@@ -969,7 +971,7 @@ A component can also ask with its own state in three places:
 
 A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one.
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one, but [a component on it can](#pause-while-a-page-is-covered), except on the web.
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -1023,6 +1025,29 @@ component App:
 ```
 
 The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
+
+A resource can also ask with a `POST`, for a question that is too long for an address:
+
+```contract
+source preview(excerpt: string) -> string:
+  url "https://api.example.com/preview"
+  method "POST"
+  body json
+  readonly
+
+component App:
+  state draft = ""
+  resource shown = preview(draft) when draft != ""
+  view:
+    column:
+      textarea bind=draft aria-label="Excerpt" placeholder="Paste an excerpt"
+      if current(shown):
+        text shown
+      elif failed(shown):
+        text "Could not load the preview." role="status"
+```
+
+A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
 
 ### Keep what loaded when a request fails
 
@@ -1258,7 +1283,15 @@ Chrome and Firefox also send an `OPTIONS` request before each one that is held. 
 
 With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
 
-Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
+Use HTTP/2 or HTTP/3 for a server that holds requests. Most hosting services and proxies do so for browsers and apps, even when your own code behind them answers over HTTP/1.1. A web page, an iOS or macOS app and an Android app then have the server hold every live resource, up to 50 at a time in an app. Android needs version 14, or 12 or 13 with recent system updates. Each held request stays open, so check how many your server or hosting plan allows and whether it bills their time. A server also limits the concurrent streams of one connection, usually to 100 or more. If you lower that limit, keep it well above the number of live resources. Otherwise a write waits until a held request ends. Apps on Linux and Windows hold none.
+
+Over HTTP/1.1 each request keeps a connection, and a browser opens only six to a host and iOS four. A web page then has the server hold one live resource, and an app two. Exact asks for the others about once a second, so another person's change can show a second or more later. This is what you see with a development server without HTTPS, and on an older Android. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six connections, and a write or another read then waits for several seconds.
+
+You cannot name the resources that are held over HTTP/1.1. A resource can be held once it has an answer with an `ETag`, so the first to get one are held. When the answer of a held one changes, another can take its place. If your server has only HTTP/1.1, keep `live` on at most two sources for each screen, the ones whose changes a person waits for:
+
+- Give a resource that only one screen shows a `when` with that screen, as in `when top(nav).name == "chat"`.
+- Answer several small reads from one source.
+- Take `live` off a source if a live answer can tell that it changed. Pass a count or a time from the live answer to it as an argument, such as `ward.notes(room.noteCount)`. The resource then asks when that value changes.
 
 ### Keep a long list up to date
 
@@ -1621,7 +1654,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack.
+A route's screen cannot own a task, and neither can a component in an optional `match` arm of the root (`syntax-child-request-place`). A component that the screen shows can own one if it declares a `state`: see [Pause while a page is covered](#pause-while-a-page-is-covered). The web refuses that task.
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -1703,6 +1736,70 @@ component App:
 `performanceNow()` is the time in milliseconds since the app started, so a timer stores it in state, and a derive that reads that state updates on each tick. Run `contract vocab timers` for timer options, and `exact check` to see whether a host runs them.
 
 On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that the device sleeps. On iOS and Android, a timer that comes due during sleep runs once when the app returns to the front, and on macOS when the Mac wakes. On Linux and in most browsers, `performanceNow()` and the timers stand still during sleep. To measure across sleep on every host, for example to lock an app that was left for a minute, compare two readings of the [current time](#the-date).
+
+### Pause while a page is covered
+
+A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux and Windows. The web refuses it.
+
+```contract
+routes nav:
+  library "/" Library:
+    reader "/reader" Reader:
+      note "/note" Note
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main(navigationKey=`${top(nav).id}`, navigate=follow, width="100%", height="100%"):
+      outlet
+
+component Library:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      link(href="/reader"):
+        text("Open the book")
+
+component Reader:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      row(role="timer"):
+        ReadingTime()
+      link(href="/note"):
+        text("Open the note")
+
+component ReadingTime:
+  state seconds = 0
+  action count:
+    seconds = seconds + 1
+  task clock when visitVisible():
+    every(1000, count)
+  view:
+    text(`${seconds} s`)
+
+component Note:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      text("Note")
+```
+
+`visitVisible()` is false while:
+
+- another page covers this one, including a `fullscreen` page
+- a narrow window or the person hides the page's pane of a [`split`](navigation.md)
+- another tab is selected
+
+A sheet leaves the page below it on screen, so the value stays true. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+
+The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
+
+- Write the call in a component that a route shows, or in one that such a component uses. Elsewhere it is refused (`type-visit-visible`, `syntax-visit-visible`). A request can be in the route's own component. A task must be in a component below it that has a `state`.
+- The component of the task cannot have a `role` that depends on its place, such as `timer` or `status`. Put the `role` on an element around the call, as here.
+- To count in the screen's own state, pass an action to the small component: `task clock` calls an action of its own, which calls that one.
+- `visitVisible()` does not tell whether the window is on screen. To pause when the window is minimized too, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
+- Each window decides for its own pages.
+- Android refuses it in an app with a `split` (`route-split-target`). On iOS such an app needs [the standalone `core` build](platforms/ios.md#build-the-app).
+- On the web, keep the timer and its state in the root and compare the route, as in `task clock when top(nav).name == "reader"`.
 
 ### The date
 
@@ -1845,7 +1942,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, iOS, macOS, Android, Linux and Windows accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `contract build --target tvos` refuses `lang`. For tvOS, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
+The web, iOS, macOS, Android, Linux and Windows accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `contract build --target tvos` refuses `lang`. For tvOS, [give the component its own file](#use-another-file-on-one-platform) without `lang`.
 
 #### Plural forms
 

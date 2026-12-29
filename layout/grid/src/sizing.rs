@@ -397,13 +397,13 @@ impl AxisSizing {
             && (self.cyclic_percentages || self.counts[self.count].flexible > 0)
     }
 
-    /// Whether the only track of `span` grows to its items' max-content widths from a length.
-    /// It never reads a min-content width (CSS Grid 2 §12.5).
-    pub fn grows_from_length(&self, span: &Range<usize>) -> bool {
+    /// Whether the only track of `span` starts at a length, or at its items' max-content widths, and
+    /// ends at those. No min-content width shows in it (CSS Grid 2 §12.5).
+    pub fn ends_at_max_content(&self, span: &Range<usize>) -> bool {
         matches!(
             &self.tracks[span.clone()],
             [Track {
-                min: Breadth::Fixed(_),
+                min: Breadth::Fixed(_) | Breadth::MaxContent,
                 max: Breadth::Auto | Breadth::MaxContent | Breadth::Flex(_),
                 ..
             }]
@@ -1092,6 +1092,8 @@ impl TrackFit {
         let (start, extra) = match self.align {
             ContentAlign::End => (self.free, 0),
             ContentAlign::Center => (self.free / 2, 0),
+            ContentAlign::SafeEnd if SAFE_ALIGNMENT => (positive, 0),
+            ContentAlign::SafeCenter if SAFE_ALIGNMENT => (positive / 2, 0),
             ContentAlign::Between if count > 1 => (0, positive / (count - 1)),
             ContentAlign::Around if count > 0 => (positive / (2 * count), positive / count),
             ContentAlign::Around => (positive / 2, 0),
@@ -1147,6 +1149,8 @@ pub(crate) fn finalize_simple_tracks(
             t.start = match geometry.align[axis] {
                 ContentAlign::End => free,
                 ContentAlign::Center => free / 2,
+                ContentAlign::SafeEnd if SAFE_ALIGNMENT => positive,
+                ContentAlign::SafeCenter if SAFE_ALIGNMENT => positive / 2,
                 ContentAlign::Around | ContentAlign::Evenly => positive / 2,
                 _ => 0,
             };

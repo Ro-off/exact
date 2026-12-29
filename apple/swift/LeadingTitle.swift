@@ -21,6 +21,8 @@ private final class LeadingTitle: UIView, ProjectedTitle {
     subtitle.font = .preferredFont(forTextStyle: .caption1)
     subtitle.textColor = .secondaryLabel
     subtitle.isHidden = true
+    // UIKit stops a centered title at this size.
+    stack.maximumContentSizeCategory = .extraExtraLarge
     button.customView = stack
     if #available(iOS 26, *) { button.hidesSharedBackground = true }
   }
@@ -58,7 +60,7 @@ func updateLeadingTitleStyle(_ item: UINavigationItem) {
 @MainActor
 func leadingTitleItem(_ item: UINavigationItem) -> (button: UIBarButtonItem?, changed: Bool) {
   let title = item.titleView as? LeadingTitle
-  let mounted = item.leftBarButtonItems?.first { $0 is LeadingTitleButton }
+  let mounted = item.leadingButtons?.first { $0 is LeadingTitleButton }
   return (title?.button, mounted !== title?.button)
 }
 

@@ -156,9 +156,29 @@ pub struct Baselines {
     pub last: Option<LayoutUnit>,
 }
 impl Baselines {
+    /// Stands for the baseline of a text whose host was not asked for it. It is so far above every
+    /// box that it stays recognizable in the coordinates of the boxes around the text.
+    ///
+    /// That holds up to 16.7 million points in either direction. Where such a text is farther down
+    /// in a box, the baseline of the box is published at its top edge, as far off as the text is
+    /// down. A known baseline farther above its box is published as not known, and a scroll
+    /// container does not hold it in its box: a row that aligns it places it as many points too low.
+    pub const UNREAD: LayoutUnit = LayoutUnit::from_raw(i32::MIN);
+
+    /// Whether `baseline` is that of a text whose host was not asked. The bound leaves as much room
+    /// for a text far down a page as for a known baseline far up a reversed list.
+    pub fn is_unread(baseline: LayoutUnit) -> bool {
+        baseline.raw() < i32::MIN / 2
+    }
+
     /// Inside a box `block` high.
     pub(crate) fn clamped(self, block: LayoutUnit) -> Self {
-        let clamp = |baseline: LayoutUnit| baseline.clamp(LayoutUnit::ZERO, block);
+        let clamp = |baseline: LayoutUnit| {
+            if Self::is_unread(baseline) {
+                return baseline;
+            }
+            baseline.clamp(LayoutUnit::ZERO, block)
+        };
         Self {
             first: self.first.map(clamp),
             last: self.last.map(clamp),

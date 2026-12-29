@@ -411,3 +411,55 @@ fn right_to_left_grid_lanes_scroll_to_the_left() {
         assert_eq!(scroll.unwrap().overflow, expected);
     }
 }
+
+/// A row that stands in a column gives its height to the lanes in it. An item ends or is
+/// centered in these 16px (CSS Grid 3 §6.4), not in the 10px that the ratio gives the lanes.
+#[test]
+fn lanes_higher_than_their_ratio_align_in_the_height_of_a_row() {
+    for (align, y) in [(AlignSelf::Center, 8.), (AlignSelf::End, 16.)] {
+        for min in [LengthValue::Auto, px(0.), px(30.)] {
+            let mut lanes = columns(Display::GridLanes, &[15., 15.]);
+            lanes.size[0] = px(if min == px(30.) { 0. } else { 30. });
+            lanes.min_size[0] = min;
+            lanes.aspect_ratio = Some(AspectRatio::new(3., 1.));
+            let mut high = style(Display::Block);
+            high.size[1] = px(16.);
+            let mut last = style(Display::Block);
+            last.grid_item.align_self = GridAlignment::Standard(align);
+            let lanes = node(lanes, vec![node(high, vec![]), node(last, vec![])]);
+            let row = node(style(Display::Flex), vec![lanes]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            assert_boxes(
+                node(column, vec![row]),
+                &[
+                    [0., 0., 320., 16.],
+                    [0., 0., 320., 16.],
+                    [0., 0., 30., 16.],
+                    [0., 0., 15., 16.],
+                    [15., y, 15., 0.],
+                ],
+            );
+        }
+    }
+}
+
+/// A grid makes the height of a column that it stretches definite, and so that of the lanes in it.
+/// An empty item whose margin takes more than the gap then stretches by the gap (S6.10), as in
+/// Chromium. In an automatic height it stays empty.
+#[test]
+fn lanes_stretch_an_item_past_their_start_only_in_a_given_height() {
+    let mut lanes = columns(Display::GridLanes, &[100.]);
+    lanes.gap[1] = px(3.);
+    lanes.grid_container.align_items = GridAlignment::Standard(AlignSelf::Stretch);
+    let mut item = style(Display::Block);
+    item.margin[0] = px(-4.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for (around, height) in [(Display::Grid, 3.), (Display::Block, 0.)] {
+        let lanes = node(lanes.clone(), vec![node(item.clone(), vec![])]);
+        let page = node(style(around), vec![node(column.clone(), vec![lanes])]);
+        let empty = [0., 0., 320., 0.];
+        assert_boxes(page, &[empty, empty, empty, [0., -4., 100., height]]);
+    }
+}

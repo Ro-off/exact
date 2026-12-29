@@ -1,13 +1,13 @@
 //! A page as tiles (LLP 1172.023.007 D9): what each scroller moves is drawn once, into textures
 //! that the window system then moves, so that a scroll draws only what comes near the screen.
 use crate::{
-    Apart, Corners, Group, Page, RasterKey, Renderer, Shape,
-    lower::{Placed, UNCLIPPED, placed},
+    Apart, Bytes, Corners, Group, Lack, Page, Pictures, QuickMap, QuickSet, RasterKey, Renderer,
+    Shape,
+    lower::{Placed, UNCLIPPED, placed, placed_in},
     render::{Cover, Pass},
 };
 use exact_gpu_device::{Frame, Handle, Size, TextureView};
 use std::{
-    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
 };
@@ -15,21 +15,26 @@ use std::{
 /// The most layers that a page is split into. One that needs more is a single layer, and a
 /// scroll draws its tiles again.
 const LAYERS: usize = 12;
-/// How many tiles are drawn ahead of a scroll, and how many are kept behind it.
-const AHEAD: i32 = 2;
+/// How many tiles are kept behind a scroll.
 const BEHIND: i32 = 1;
 /// Tiles away from what shows are kept too, and those of a page that is gone, the ones shown last:
 /// as many screens' worth, or this many pixels where that is more. A scroll or a page back to one
-/// draws nothing, and makes none of its pictures again. Where the system cannot take their memory,
-/// one screen's worth is kept.
-const SPARE: i64 = 4;
-const SPARE_PIXELS: i64 = 12 << 20;
+/// draws nothing, and makes none of its pictures again. The system can take their memory.
+const LENT: i64 = 12;
+const LENT_PIXELS: i64 = 12 << 20;
+/// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
+/// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
+/// the GPU draws a tile fast once they are made.
+pub(crate) const SPARE: i64 = 4;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
 const WANTED: f32 = 1.;
+/// How far from the screen, in parts of it, a picture that comes later is worth lowering the page
+/// for. That is before a tile there is drawn.
+const LATE: f32 = 2.;
 /// How many plans a tile on the screen shows what it did before while a picture is not there.
-const PATIENCE: u8 = 3;
+const PATIENCE: u8 = 12;
 
 /// A part of the page that moves together: what one scroller holds, or what does not scroll
 /// between two such parts. A page's layers are in paint order.
@@ -93,6 +98,10 @@ pub enum Shows {
 pub trait Memory {
     /// Whether the system can take the memory of a texture that no layer shows.
     const TAKEN: bool = true;
+    /// How many tiles are as long as the view, and how many are drawn ahead of a scroll. Smaller ones
+    /// take less memory beyond the view, and a layer has more of them.
+    const TILES: i32 = 4;
+    const AHEAD: i32 = 2;
 
     /// A texture of a size in device pixels to draw into, of the renderer's format.
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView>;
@@ -109,6 +118,8 @@ pub trait Memory {
 
 impl<F: FnMut([u32; 2]) -> Handle<TextureView>> Memory for F {
     const TAKEN: bool = false;
+    const TILES: i32 = 8;
+    const AHEAD: i32 = 3;
 
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
         self(size)
@@ -169,8 +180,9 @@ struct Kept {
     /// What the GPU draws for it now, and the number of that frame.
     drawing: Option<(u64, Look, Handle<TextureView>)>,
     waited: u8,
-    /// The number of the last plan that it was near in.
+    /// The numbers of the last plans that it was near in, and that it was held in.
     near: u64,
+    held: u64,
 }
 
 impl Kept {
@@ -226,12 +238,24 @@ struct Moved {
     ever: [bool; 2],
 }
 
+/// How far a scroller can move what it holds before a plan has other tiles.
+struct Steady {
+    node: u32,
+    /// Where its content was in the last plan, and on each axis the way that a move goes on.
+    offset: [i32; 2],
+    forward: [bool; 2],
+    /// On each axis, the least and the most that its content has moved right or down.
+    from: [i32; 2],
+    to: [i32; 2],
+}
+
 /// A column or a row of tiles.
 struct Strip {
     at: i32,
     edges: [i32; 2],
     away: i32,
     near: bool,
+    held: bool,
     /// Whether what shows has moved on from it.
     passed: bool,
 }
@@ -243,36 +267,40 @@ struct Cell {
     edges: [i32; 4],
     /// How far it is from what shows of its layer, in device pixels.
     away: i32,
-    /// Whether it is kept. A tile farther ahead only has its pictures made.
+    /// Whether it is drawn. A tile farther ahead only has its pictures made.
     near: bool,
+    /// Whether a layer has it. The system can take the memory of a drawn one that no layer has.
+    held: bool,
 }
 
 /// Keeps a page as tiles, and draws those that show or soon will.
 pub struct Tiles {
-    renderer: Renderer,
+    pub(crate) renderer: Renderer,
     size: Size,
     /// Where the left top of the window is in the page, in device pixels.
     corner: [i32; 2],
     background: Option<[u8; 3]>,
-    apart: Vec<Apart>,
+    pub(crate) apart: Vec<Apart>,
+    lacks: Vec<Lack>,
     planes: Vec<Plane>,
     /// The page's groups within their layers, where a layer's scroller moves and cuts nothing.
     groups: Vec<Group>,
     placed: Vec<Placed>,
     /// Counts the changes to the page and to `placed`.
     read: u64,
-    kept: HashMap<(LayerKey, [i32; 2]), Kept>,
+    kept: QuickMap<(LayerKey, [i32; 2]), Kept>,
     /// Tiles without a place, by the hash of what they show.
-    left: HashMap<u64, Left>,
+    left: QuickMap<u64, Left>,
     /// The numbers of the textures whose memory the system may take.
-    aside: HashSet<u32>,
+    aside: QuickSet<u32>,
     /// How many plans were made.
     plans: u64,
     /// Where the page's groups were in the last plan, and whether it left nothing to do and nothing
     /// has been shown or given since.
     window: Vec<Placed>,
     rests: bool,
-    moved: HashMap<LayerKey, Moved>,
+    moved: QuickMap<LayerKey, Moved>,
+    steady: Vec<Steady>,
     /// The number of the last frame planned, and of the last that the GPU has done.
     planned: u64,
     done: u64,
@@ -318,17 +346,19 @@ impl Tiles {
             corner: [0; 2],
             background: None,
             apart: vec![],
+            lacks: vec![],
             planes: vec![],
             groups: vec![],
             placed: vec![],
             read: 0,
-            kept: HashMap::new(),
-            left: HashMap::new(),
-            aside: HashSet::new(),
+            kept: QuickMap::default(),
+            left: QuickMap::default(),
+            aside: QuickSet::default(),
             plans: 0,
             window: vec![],
             rests: false,
-            moved: HashMap::new(),
+            moved: QuickMap::default(),
+            steady: vec![],
             planned: 0,
             done: 0,
             leaving: vec![],
@@ -342,18 +372,61 @@ impl Tiles {
         self.placed.clear();
         self.rests = false;
         self.apart.clone_from(&page.apart);
+        self.lacks.clone_from(&page.lacks);
         self.renderer.show(page)
     }
 
+    /// Whether `pictures` has one now that the page was lowered without, near the screen. The host
+    /// then lowers it again. A page can have hundreds, and each comes by itself.
+    pub fn lacks(
+        &self,
+        size: Size,
+        at: [i32; 2],
+        pictures: &Pictures,
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> bool {
+        let is_here = |lack: &&Lack| pictures.size(&lack.source).is_some();
+        let mut here = self.lacks.iter().filter(is_here).peekable();
+        if here.peek().is_none() {
+            return false;
+        }
+        let page = Placed {
+            offset: at.map(|by| by as f32),
+            clip: UNCLIPPED,
+            edges: UNCLIPPED,
+            round: 0,
+            next: 0,
+        };
+        let placed = placed_in(&self.renderer.groups, page, scrolled);
+        let screen = [size.width as f32, size.height as f32];
+        here.any(|lack| placed[lack.group].away(lack.edges, screen) <= LATE)
+    }
+
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
-    pub fn give(&mut self, key: RasterKey, pixels: Vec<u8>) {
+    pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
         self.rests = false;
         self.renderer.give(key, pixels);
     }
 
+    /// Writes a part of the pictures that were given, as [`Renderer::feed`] does.
+    pub fn feed(&mut self) -> Option<Frame> {
+        self.renderer.feed()
+    }
+
     /// Lets go of every tile until a page is shown again, and gives their textures.
     pub fn clear(&mut self) -> Vec<Handle<TextureView>> {
-        (self.planes, self.apart) = (vec![], vec![]);
+        self.apart = vec![];
+        self.drop_tiles()
+    }
+
+    /// The boxes in the page that have pages of their own.
+    pub fn apart(&self) -> impl Iterator<Item = u32> {
+        self.apart.iter().map(|part| part.node)
+    }
+
+    /// Lets go of every tile until the next plan, and gives their textures.
+    pub fn drop_tiles(&mut self) -> Vec<Handle<TextureView>> {
+        self.planes = vec![];
         self.placed.clear();
         self.rests = false;
         for (_, kept) in self.kept.drain() {
@@ -365,6 +438,7 @@ impl Tiles {
         }
         self.free
             .extend(self.left.drain().map(|(_, left)| left.view));
+        self.settle();
         self.freed()
     }
 
@@ -388,27 +462,33 @@ impl Tiles {
 
     /// What to draw and show for this refresh, over `background` or over what is behind the page.
     /// `scrolled` gives how far, in device pixels, a node's content has moved right and down.
-    pub fn plan(
+    pub fn plan<M: Memory>(
         &mut self,
         size: Size,
         background: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
-        memory: &mut impl Memory,
+        memory: &mut M,
     ) -> Plan {
         self.settle();
         let window = placed(&self.renderer.groups, &scrolled);
         self.split(size, background, &window, &scrolled);
         let mut cells = vec![];
+        self.steady.clear();
         let mut layers: Vec<Layer> = (0..self.planes.len())
-            .map(|plane| self.look(plane, &window, &mut cells))
+            .map(|plane| self.look::<M>(plane, &window, &mut cells))
             .collect();
         cells.sort_by_key(|cell| cell.away);
         self.evict(&cells, memory);
 
         let mut plan = Plan::default();
         let mut passes = vec![];
-        let mut needs = HashSet::new();
+        let mut needs = QuickSet::default();
+        let spare = if M::TAKEN { 0 } else { SPARE * self.pixels() };
+        let complete = self.renderer.has_all(spare);
         for cell in &cells {
+            if complete && !cell.near {
+                continue;
+            }
             if cell.near {
                 self.read(cell);
             }
@@ -486,7 +566,7 @@ impl Tiles {
             self.renderer.encode(&mut frame, view, sides, &within, pass);
         }
         // A picture is in the tiles that show it from here on.
-        self.renderer.forget(&mut frame, &needs);
+        self.renderer.forget(&mut frame, &needs, spare);
         if !frame.commands.is_empty() {
             self.planned += 1;
             plan.frame = Some((self.planned, frame));
@@ -495,6 +575,9 @@ impl Tiles {
         for cell in cells.iter().filter(|cell| cell.near) {
             let kept = &self.kept[&cell.key];
             plan.busy |= kept.drawing.is_some();
+            if !cell.held {
+                continue;
+            }
             match kept.shown {
                 Some((look, shows)) => layers[cell.plane].tiles.push(Tile {
                     at: cell.key.1,
@@ -506,7 +589,7 @@ impl Tiles {
             }
         }
         plan.layers = layers;
-        plan.parts = self.parts(&window);
+        plan.parts = self.parts(&window, self.screen());
         plan.free = self.freed();
         self.window = window;
         self.rests = plan.frame.is_none()
@@ -526,6 +609,29 @@ impl Tiles {
         self.rests
             && (self.size, self.background) == (size, background)
             && placed(&self.renderer.groups, scrolled) == self.window
+    }
+
+    /// Whether the page has a scroller of this node.
+    pub fn scrolls(&self, node: u32) -> bool {
+        let mut groups = self.renderer.groups.iter();
+        groups.any(|group| group.scrolls && group.node == node)
+    }
+
+    /// Whether the last plan left nothing to do, and the next would be the same but for the offset of
+    /// the layers that this node moves, when it has moved them so far. A host whose view moves them
+    /// does not plan again then.
+    pub fn holds(&self, node: u32, offset: [i32; 2]) -> bool {
+        let mut layers = self.steady.iter().filter(|it| it.node == node).peekable();
+        self.rests
+            && layers.peek().is_some()
+            && layers.all(|it| {
+                (0..2).all(|axis| {
+                    let (to, last) = (offset[axis], it.offset[axis]);
+                    to == last
+                        || (it.from[axis]..=it.to[axis]).contains(&to)
+                            && (to < last) == it.forward[axis]
+                })
+            })
     }
 
     /// The edges of all that the page shows when nothing in it is scrolled.
@@ -548,6 +654,10 @@ impl Tiles {
         }
     }
 
+    fn pixels(&self) -> i64 {
+        i64::from(self.size.width) * i64::from(self.size.height)
+    }
+
     /// The edges of the window in the page.
     fn screen(&self) -> [i32; 4] {
         let [left, top] = self.corner;
@@ -560,28 +670,27 @@ impl Tiles {
         if self.placed.is_empty() {
             return vec![];
         }
-        let (groups, window) = (&self.renderer.groups, &self.window);
-        let screen = floats(self.screen());
-        let port = |(at, placed): (usize, &Placed)| {
-            let mover = scroller(groups, window, at)
-                .filter(|at| self.planes.iter().any(|plane| plane.scroller == Some(*at)));
-            Port {
-                node: groups[at].node,
-                mover: mover.map_or(0, |at| groups[at].node),
-                offset: window[groups[at].within].offset.map(|by| by as i32),
-                clip: shown(UNCLIPPED, *placed, screen).map(|edge| edge as i32),
-                round: self.round(window, at),
-            }
-        };
-        let scrollers = window
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| groups[*at].scrolls);
+        let groups = self.renderer.groups.iter().enumerate();
+        let scrollers = groups.filter(|(_, group)| group.scrolls);
+        let port = |(at, _)| self.port_of(at, &self.window, self.screen());
         scrollers.map(port).collect()
     }
 
-    fn parts(&self, window: &[Placed]) -> Vec<Place> {
-        let screen = floats(self.screen());
+    pub(crate) fn port_of(&self, at: usize, window: &[Placed], screen: [i32; 4]) -> Port {
+        let groups = &self.renderer.groups;
+        let mover = scroller(groups, window, at)
+            .filter(|at| self.planes.iter().any(|plane| plane.scroller == Some(*at)));
+        Port {
+            node: groups[at].node,
+            mover: mover.map_or(0, |at| groups[at].node),
+            offset: window[groups[at].within].offset.map(|by| by as i32),
+            clip: shown(UNCLIPPED, window[at], floats(screen)).map(|edge| edge as i32),
+            round: self.round(window, at),
+        }
+    }
+
+    pub(crate) fn parts(&self, window: &[Placed], screen: [i32; 4]) -> Vec<Place> {
+        let screen = floats(screen);
         let place = |part: &Apart| Place {
             node: part.node,
             offset: window[part.group].offset.map(|by| by as i32),
@@ -677,7 +786,7 @@ impl Tiles {
                 self.groups[group].within = 0;
             }
         }
-        let still: HashSet<u32> = self
+        let still: QuickSet<u32> = self
             .planes
             .iter()
             .filter_map(|plane| Some(self.groups[plane.scroller?].node))
@@ -751,7 +860,7 @@ impl Tiles {
     }
 
     /// Where a plane shows, and the tiles of it that a plan looks at.
-    fn look(&mut self, index: usize, window: &[Placed], cells: &mut Vec<Cell>) -> Layer {
+    fn look<M: Memory>(&mut self, index: usize, window: &[Placed], cells: &mut Vec<Cell>) -> Layer {
         let plane = &self.planes[index];
         let [mut offset, mut from] = [[0; 2]; 2];
         let mut clip = self.screen();
@@ -802,7 +911,14 @@ impl Tiles {
         }
         moved.offset = offset;
         let (forward, ever) = (moved.forward, moved.ever);
-        let axis = |axis: usize| {
+        let mut steady = plane.scroller.map(|_| Steady {
+            node: plane.key.node,
+            offset,
+            forward,
+            from: offset,
+            to: offset,
+        });
+        let mut axis = |axis: usize| {
             let view = [clip[axis] - offset[axis], clip[axis + 2] - offset[axis]];
             let long = view[1] - view[0];
             // A tile is as wide as the view, and as tall when its content does not scroll down.
@@ -811,24 +927,40 @@ impl Tiles {
                 None => axis == 1,
             };
             let side = match divided {
-                true => (long + 3) / 4,
+                true => (long + M::TILES - 1) / M::TILES,
                 false => long,
             }
             .max(SHORTEST.min(long));
             let tile = |at: i32| (at - from[axis]).div_euclid(side);
             let content = tile(bounds[axis])..tile(bounds[axis + 2] - 1) + 1;
             let seen = tile(view[0])..tile(view[1] - 1) + 1;
+            // Content that fits in the view is divided only while it is pulled out of it.
+            if let Some(steady) = &mut steady
+                && ever[axis]
+                && bounds[axis + 2] - bounds[axis] > long
+            {
+                // Its first and its last pixel stay in their tiles.
+                let ends = [(clip[axis], seen.start), (clip[axis + 2] - 1, seen.end - 1)];
+                let [first, last] = ends.map(|(end, at)| end - from[axis] - at * side);
+                steady.from[axis] = first.max(last) - side + 1;
+                steady.to[axis] = first.min(last);
+            }
             let ahead = match ever[axis] {
                 true => (long as f32 * WANTED) as i32 / side,
                 false => 0,
             };
             let [before, after] = match forward[axis] {
-                true => [BEHIND, ahead.max(AHEAD)],
-                false => [ahead.max(AHEAD), BEHIND],
+                true => [BEHIND, ahead.max(M::AHEAD)],
+                false => [ahead.max(M::AHEAD), BEHIND],
             };
             let near = match forward[axis] {
-                true => seen.start - BEHIND..seen.end + AHEAD,
-                false => seen.start - AHEAD..seen.end + BEHIND,
+                true => seen.start - BEHIND..seen.end + M::AHEAD,
+                false => seen.start - M::AHEAD..seen.end + BEHIND,
+            };
+            let held = match (M::TAKEN, forward[axis]) {
+                (false, _) => near.clone(),
+                (true, true) => seen.start..seen.end + 1,
+                (true, false) => seen.start - 1..seen.end,
             };
             let wanted = content.start.max(seen.start - before)..content.end.min(seen.end + after);
             let strip = |at: i32| {
@@ -838,6 +970,7 @@ impl Tiles {
                     edges: [start, start + side],
                     away: (view[0] - start - side).max(start - view[1]).max(-1) + 1,
                     near: near.contains(&at),
+                    held: held.contains(&at),
                     passed: match forward[axis] {
                         true => at < seen.start,
                         false => at >= seen.end,
@@ -846,8 +979,9 @@ impl Tiles {
             };
             wanted.map(strip).collect::<Vec<_>>()
         };
-        let columns = axis(0);
-        for row in axis(1) {
+        let (columns, rows) = (axis(0), axis(1));
+        self.steady.extend(steady);
+        for row in rows {
             for column in &columns {
                 let key = (plane.key, [column.at, row.at]);
                 // One that was passed is kept if it was drawn, and not drawn for being there.
@@ -868,6 +1002,7 @@ impl Tiles {
                     edges,
                     away: row.away.max(column.away),
                     near: row.near && column.near,
+                    held: row.held && column.held,
                 });
             }
         }
@@ -877,40 +1012,53 @@ impl Tiles {
     /// Lets go of the tiles that are not near what shows, but for the spare ones, which it sets
     /// aside.
     fn evict<M: Memory>(&mut self, cells: &[Cell], memory: &mut M) {
-        let near: HashSet<_> = cells
-            .iter()
-            .filter(|cell| cell.near)
-            .map(|cell| cell.key)
-            .collect();
         self.plans += 1;
-        let layers: HashSet<_> = self.planes.iter().map(|plane| plane.key).collect();
+        let near = self.plans;
+        for cell in cells.iter().filter(|cell| cell.near) {
+            let Some(kept) = self.kept.get_mut(&cell.key) else {
+                continue;
+            };
+            kept.near = near;
+            if !cell.held {
+                continue;
+            }
+            kept.held = near;
+            if let Some((_, Shows::Drawn(view))) = kept.shown
+                && self.aside.remove(&view.index)
+                && !memory.back(view)
+            {
+                kept.shown = None;
+                self.free.push(view);
+            }
+        }
+        self.moved
+            .retain(|key, _| self.planes.iter().any(|plane| plane.key == *key));
+        // Most frames of a scroll leave none behind.
+        if self.left.is_empty() && self.kept.values().all(|kept| kept.held == near) {
+            return;
+        }
+        let planes = &self.planes;
         let gone: Vec<_> = self
             .kept
-            .extract_if(|key, _| !layers.contains(&key.0))
+            .extract_if(|key, _| planes.iter().all(|plane| plane.key != key.0))
             .collect();
         for (_, kept) in gone {
             self.leave(kept.shown, kept.near, false);
             self.leaving
                 .extend(kept.drawing.map(|(frame, _, view)| (frame, view)));
         }
-        let screen = i64::from(self.size.width) * i64::from(self.size.height);
+        let screen = self.pixels();
         // The second is for tiles whose place shows something else.
         let mut room = match M::TAKEN {
-            true => [(SPARE * screen).max(SPARE_PIXELS), screen],
+            true => [(LENT * screen).max(LENT_PIXELS), screen],
             false => [screen, 0],
         };
         let mut away = vec![];
-        for (key, kept) in &mut self.kept {
-            if near.contains(key) {
-                kept.near = self.plans;
-                if let Some((_, Shows::Drawn(view))) = kept.shown
-                    && self.aside.remove(&view.index)
-                    && !memory.back(view)
-                {
-                    kept.shown = None;
-                    self.free.push(view);
-                }
-            } else if let Some(pixels) = kept.settled() {
+        for (key, kept) in &self.kept {
+            if kept.near != near
+                && M::TAKEN
+                && let Some(pixels) = kept.settled()
+            {
                 away.push((kept.near, key.1, Ok(*key), pixels, false));
             }
         }
@@ -920,7 +1068,7 @@ impl Tiles {
             away.push((left.near, [x, y], Err(*hash), pixels, left.changed));
         }
         away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
-        let mut spare = HashSet::new();
+        let mut spare = std::collections::HashSet::new();
         for (.., which, pixels, changed) in away {
             let room = &mut room[usize::from(changed)];
             *room -= pixels;
@@ -929,7 +1077,7 @@ impl Tiles {
             }
         }
         self.kept.retain(|key, kept| {
-            let stays = near.contains(key) || spare.contains(&Ok(*key));
+            let stays = kept.near == near || spare.contains(&Ok(*key));
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
@@ -937,7 +1085,9 @@ impl Tiles {
                 self.leaving
                     .extend(kept.drawing.map(|(frame, _, view)| (frame, view)));
             } else if let Some((_, Shows::Drawn(view))) = kept.shown
-                && !near.contains(key)
+                && M::TAKEN
+                && kept.held != near
+                && kept.drawing.is_none()
                 && self.aside.insert(view.index)
             {
                 memory.aside(view);
@@ -953,8 +1103,6 @@ impl Tiles {
             }
             stays
         });
-        self.moved
-            .retain(|key, _| self.planes.iter().any(|plane| plane.key == *key));
     }
 
     /// Hashes what a tile shows of the page, if the page or a place in it has changed.

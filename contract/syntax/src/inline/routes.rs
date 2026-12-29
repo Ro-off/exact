@@ -14,7 +14,8 @@ use refused::{guards_around, not_refused};
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    route_resource_lookup_expr, route_visits_expr, visit_inputs, zero_expr_for_type,
+    restoration_errors, route_resource_lookup_expr, route_visits_expr, visit_inputs,
+    zero_expr_for_type,
 };
 
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
@@ -738,7 +739,9 @@ const VISIT_INDEX: &str = "@visitIndex";
 
 fn required(file: &File, c: &Component, input: &crate::Param) -> bool {
     let action = input.ty.as_ref().is_some_and(super::is_action);
-    file.prop_default(&c.name, &input.name).is_none()
+    // An outlet gives this input to every page.
+    input.name != super::visit_visible::VISIT_VISIBLE_INPUT
+        && file.prop_default(&c.name, &input.name).is_none()
         && !file.components[0]
             .provides
             .iter()
@@ -1385,7 +1388,7 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
 }
 
 /// Whether `var` is the loop variable of an expanded `outlet`, renamed or not.
-fn is_outlet_entry(var: &str) -> bool {
+pub(super) fn is_outlet_entry(var: &str) -> bool {
     let rest = var.strip_prefix(ROUTE_ENTRY_VAR);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
 }

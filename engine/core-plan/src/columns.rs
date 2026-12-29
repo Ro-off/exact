@@ -7,6 +7,13 @@ use alloc::{format, string::String, vec::Vec};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
+#[derive(Default)]
+pub struct ColumnState {
+    pub authored: (u32, u32),
+    #[cfg(exact_mac_meter)]
+    pub range: Option<[f32; 3]>,
+}
+
 #[derive(Clone, Copy)]
 pub struct ColumnLink {
     /// The store and each kind's value rule.
@@ -20,7 +27,7 @@ pub struct ColumnLink {
     /// The accessibility state bits a node's columns author, by the scene's table of
     /// states, and a range's value in millionths of its range: what a host is given of
     /// them in the node's authored row.
-    pub state: fn(&exact_core::scene_delta::Properties) -> (u32, u32),
+    pub state: fn(&exact_core::scene_delta::Properties) -> ColumnState,
     /// Admission's part: a carried property is not missing, and a shape the carried
     /// properties select that the core does not mount is.
     pub admit: fn(&Plan, &mut Admission),
@@ -77,7 +84,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
-    kind: if support::FIELD_PAINT
+    kind: if cfg!(exact_confirm_leave)
+        || support::FIELD_PAINT
         || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
@@ -90,6 +98,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     {
         support::held_kind
     } else {
+        assert!(!cfg!(exact_confirm_leave));
         support::carried
     },
     flags,
@@ -375,41 +384,63 @@ fn flags(
     }
 }
 
-fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
+fn state(properties: &exact_core::scene_delta::Properties) -> ColumnState {
     let Some(set) = properties.carried() else {
-        return (0, 0);
+        return ColumnState::default();
     };
-    let held = |&&(prop, _, word): &&(u16, u32, &str)| match set.get(prop) {
-        Some(Value::Bool(on)) => (*on && word.is_empty()) || (!*on && word == "false"),
-        Some(Value::Str(text)) => !word.is_empty() && *text == word,
+    let held = |value: &Value, word: &str| match value {
+        Value::Bool(on) => (*on && word.is_empty()) || (!*on && word == "false"),
+        Value::Str(text) => !word.is_empty() && *text == word,
         _ => false,
     };
-    let bits = (catalog::STATES.iter().filter(held)).fold(0, |bits, row| bits | row.1);
+    // Both lists are in property order. A column can supply more than one state rule.
+    let mut states = catalog::STATES;
+    let mut bits = 0;
+    for (column, value) in set.rows() {
+        while let Some((&(prop, bit, word), rest)) = states.split_first() {
+            if prop > *column {
+                break;
+            }
+            if prop == *column && held(value, word) {
+                bits |= bit;
+            }
+            states = rest;
+        }
+    }
     // A range's `aria-valuenow` within `aria-valuemin` (0) and `aria-valuemax` (100), as
     // the current engine's reader of accessibility reads them: a string that is no
     // finite number is the default, and a range that is empty has no value.
     let number = |prop: u16| match set.get(prop) {
         Some(Value::Str(text)) => {
-            let text = text.try_string().ok();
-            Some(text.and_then(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite())))
+            Some(text.with_str(|s| s.trim().parse::<f32>().ok().filter(|v| v.is_finite())))
         }
         _ => None,
     };
     let [now, min, max] = catalog::RANGE;
     let Some(now) = number(now) else {
-        return (bits, 0);
+        return ColumnState {
+            authored: (bits, 0),
+            ..Default::default()
+        };
     };
     let min = number(min).flatten().unwrap_or(0.);
     let max = number(max).flatten().unwrap_or(100.);
-    let fraction = if max - min > 0. {
-        (now.unwrap_or(min).clamp(min, max) - min) / (max - min)
-    } else {
-        0.
-    };
-    (
-        bits | catalog::VALUED,
-        crate::vocab::f64_round(f64::from(fraction * 1e6)) as u32,
-    )
+    if max <= min {
+        return ColumnState {
+            authored: (bits | catalog::VALUED, 0),
+            ..Default::default()
+        };
+    }
+    let value = now.unwrap_or(min).clamp(min, max);
+    let fraction = (value - min) / (max - min);
+    ColumnState {
+        authored: (
+            bits | catalog::VALUED,
+            crate::vocab::f64_round(f64::from(fraction * 1e6)) as u32,
+        ),
+        #[cfg(exact_mac_meter)]
+        range: Some([min, max, value]),
+    }
 }
 
 /// The column kind for a property, including selected screen requests.

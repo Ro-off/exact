@@ -63,6 +63,8 @@ pub(super) fn compile_scene_with_defines(
     let scene = out.with_extension("swift");
     let (c, swift) = if defines.contains(&"COLOUR_SCOPES") {
         exact_scene::scene_headers(true, false, true, false, false)
+    } else if defines.contains(&"TIER2") {
+        exact_scene::scene_headers(false, false, true, false, true)
     } else if native {
         (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
     } else {
@@ -125,6 +127,7 @@ final class Snapshot {
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
   #if APPEARANCE
+    var inks: [UInt32: ExactSceneTextColour] = [:]
     var gradient: ExactSceneLinearGradient?
     var materials: [UInt32: ExactSceneMaterial] = [:]
     var effects: [UInt32: ExactSceneEffect] = [:]
@@ -139,6 +142,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     #if APPEARANCE
+      case .textcolour: return inks[id] as? T
       case .lineargradient: return gradient as? T
       case .material: return materials[id] as? T
       case .effect: return effects[id] as? T
@@ -161,6 +165,7 @@ final class Snapshot {
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
 }
 final class SessionView: UIView {
+  var projectedBarItems: [UInt32: UIBarButtonItem] = [:]
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
@@ -302,15 +307,19 @@ fn opacity_composites_box_paint_and_contents_once() {
 fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
     let temp = tempfile::tempdir().unwrap();
     let harness = temp.path().join("Probe.swift");
-    fs::write(
-        &harness,
-        [BOX_HOST, include_str!("GlassScrollProbe.swift")].concat(),
-    )
-    .unwrap();
+    let host = BOX_HOST
+        .replace(
+            "SceneScrollBase = UIScrollView",
+            "SceneScrollBase = SceneTapScroll",
+        )
+        .replace("typealias SceneControlBase = UIControl", "");
+    fs::write(&harness, host + include_str!("GlassScrollProbe.swift")).unwrap();
     let bin = temp.path().join("glass_scroll");
     compile_scene(
         &[
             &root().join("apple/swift/Style.swift"),
+            &root().join("apple/swift/ScrollTouch.swift"),
+            &root().join("apple/controls/LinkFeedbackControl.swift"),
             &root().join("apple/glass/GlassHost.swift"),
             &root().join("apple/clip/ScrollPaint.swift"),
             &root().join("apple/image-pipeline/EdgeBands.swift"),

@@ -17,6 +17,7 @@ mod network;
 mod placement;
 mod probe;
 mod retained;
+mod scroll_actions;
 mod selection;
 mod smoothing;
 mod store;
@@ -32,6 +33,7 @@ use exact_plan::Value;
 pub(super) use exercise::exercise_list_fixture;
 use exercise::exercise_mail;
 pub(super) use live::{live_bridge, live_entry, window_input};
+use scroll_actions::exercise_scroll_actions;
 
 fn fetch(store: &mut store::Store, split: usize, start: usize) -> Vec<Value> {
     let args = Value::list(vec![
@@ -123,174 +125,6 @@ fn scroll_actions_on_appkit() {
 #[ignore = "checks the same callbacks with the worker disabled"]
 fn scroll_actions_on_main() {
     exercise_scroll_actions(false);
-}
-
-fn exercise_scroll_actions(worker: bool) {
-    let app = tempfile::tempdir().unwrap();
-    let dir = app.path();
-    fs::write(
-        dir.join("app.contract"),
-        r#"component App
-  state count = 80
-  state older = 0
-  state extra = 0
-  action resizeRows
-    extra = 18 - extra
-  state inset = 0
-  state landing = "-"
-  state starts = 0
-  state moves = 0
-  state position = "-"
-  state page = "-"
-  state pagerAt = 0
-  state pagerEnds = 0
-  state selected = 50
-  state stage = 0
-  action advance
-    stage = stage + 1
-  action step(keyName: string)
-    let next = selected + (keyName == "j" ? 1 : -1)
-    selected = next
-    scrollIntoView("inbox", `r${next}`, block="nearest", behavior="instant")
-  action started
-    starts = starts + 1
-    if older == 15
-      older = older + 15
-  action prepend
-    older = older + 15
-  action pad
-    inset = inset == 48 ? 0 : inset + 24
-  action more(batch: number)
-    count = count + batch
-  action moved(label: string, x: number, y: number, e: ScrollEvent)
-    moves = moves + 1
-    let here = `${label}:${x}:${y}:${e.firstVisibleKey ?? "-"}:${e.firstVisibleOffset}`
-    position = here
-    if older == 30 && landing == "-"
-      landing = here
-  action seek(rowId: string, place: number)
-    if place == 0
-      scrollIntoView("inbox", rowId, block="nearest", behavior="instant")
-    if place == 1
-      scrollIntoView("inbox", rowId, block="center")
-    if place == 2
-      scrollIntoView("inbox", rowId, block="end")
-    if place == 3
-      scrollIntoView("inbox", rowId, offset=9)
-    if place == 4
-      scrollIntoView("inbox", rowId, offset=-7)
-  action reveal
-    scrollIntoView("page-end", inline="end")
-  action nudge
-    scrollBy("strip", 200, 0)
-    scrollBy("inbox", 0, -16)
-    scrollBy("strip", -48, 0)
-  action pagerMoved(x: number, y: number, e: ScrollEvent)
-    pagerAt = x
-  action pagerEnded
-    pagerEnds = pagerEnds + 1
-  action paged(x: number, y: number, e: ScrollEvent)
-    page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
-  view
-    column width="100%" height="100%" keydown=step background-color="blue"
-      text `${starts}:${count}:${moves}:${position}` testId="status"
-      list id="inbox" virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 box-sizing="border-box" padding-top=inset padding-bottom=(inset == 0 ? 0 : 72 - inset) scroll-padding-top=12 scroll-padding-bottom=28 estimated-item-height=40 testId="rows" reach-margin="40px" reachstart=started reachend=more(10) scroll=moved("row")
-        for i in range(count + older) key=`r${i - older}`
-          row width="100%" height=(i - older == 49 || i - older == 52 ? 40 + extra : 40)
-            text `Row ${i - older}` testId=`item-${i - older}`
-      text `${selected}` testId="selection"
-      button "Earlier messages" press=prepend testId="prepend"
-      text `${older}` testId="older"
-      row
-        text landing testId="landing"
-        button "Resize rows" press=resizeRows testId="resize-rows"
-        button "Adjust padding" press=pad testId="pad"
-        text `${inset}` testId="inset"
-        text position testId="reading"
-      text page testId="page"
-      scroll id="strip" width=240 height=60 border-radius=12 overflow-x="auto" overflow-y="hidden" scroll=paged testId="strip" scroll-padding-right=20
-        background-color=(page == "-" ? "light-dark(#ff0000, #00ff00)" : "transparent")
-        row width=720 height=40 flex-shrink=0
-          text "Pages" width=540
-          column id="page-end" scroll-margin-right=8 width=40 height=40
-      row
-        button "End" press=seek("r65", 2) testId="end"
-        button "Center" press=seek("r33", 1) testId="center"
-        button "Visible" press=seek("r34", 0) testId="visible"
-        button "Before" press=seek("r12", 0) testId="before"
-        button "After" press=seek("r28", 0) testId="after"
-        button "Anchor" press=seek("r50", 3) testId="anchor"
-        button "Earlier" press=seek("r50", 4) testId="earlier"
-        button "Missing" press=seek("absent", 2) testId="missing"
-        button "Reveal" press=reveal testId="reveal"
-        button "Nudge" press=nudge testId="nudge"
-        scroll width=10 height=10 overscroll-behavior-y=(stage == 0 ? "contain" : stage == 1 ? "none" : "auto") testId="edge"
-      scroll width=240 height=40 flex-shrink=0 display="flex" overflow-x="auto" overflow-y="auto" flex-direction=(stage == 1 ? "column" : "row") scroll=paged testId="inset-strip"
-        background-color=(stage == 0 ? "rgba(255, 0, 0, 0.5)" : "transparent") border-radius=(stage == 0 ? 8 : 0)
-        -exact-scroll-content-inset="10px 84px 10px 16px"
-        column width=220 height=40 flex-shrink=0
-      button "Change targets" press=advance testId="advance"
-      text `${stage}` testId="stage"
-      scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type=(stage == 3 ? "x proximity" : "x mandatory") testId="pages"
-        row width=800 height=40 flex-shrink=0
-          column width=200 height=40 scroll-snap-align="start"
-          column width=200 height=40 scroll-snap-align=(stage == 0 ? "start" : "none")
-          if stage < 2
-            column width=200 height=40 scroll-snap-align="start"
-          else
-            column width=200 height=40
-          column width=200 height=40 scroll-snap-align="start"
-      column width=300 height=0 flex-shrink=0
-        scroll width=200 height=40 flex-shrink=0 display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" testId="days"
-          for name in ["Monday", "Tuesday", "Wednesday"] key=name
-            column width="80%" height=40 flex-shrink=0 scroll-snap-align="center" scroll-snap-stop="always"
-              text name
-        scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
-          row height=40
-            if stage == 2 || stage == 3
-              column width=(stage == 2 ? 0.5 : 40) height=40 flex-shrink=0
-            for page in range(4) key=page
-              column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
-        text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
-        scroll width=200 height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollLeft=(stage == 4 ? 100 : 0) testId="last-card"
-          row height=40
-            column width=(stage == 4 ? 300 : 400) height=40 flex-shrink=0
-            column width=150 height=40 flex-shrink=0 scroll-snap-align="start"
-            column width=(stage == 0 ? 0 : 200) height=40 flex-shrink=0
-      scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
-        row width=800 height=40 flex-shrink=0
-          column width=(stage == 0 ? 180 : 190) height=40
-          column width=(stage == 3 ? 370 : 200) height=40 scroll-margin-left=3 scroll-margin-right=(stage == 2 ? 7 : 2) scroll-snap-align="start"
-      scroll width=40 height=60 flex-shrink=0 scroll-snap-type=(stage == 3 ? "y proximity" : "y mandatory") scroll-padding-top="10%" scroll-padding-bottom=2 testId="chapters"
-        -exact-scroll-content-inset="-6px 0px -2px"
-        -exact-scroll-indicator-adjustment="none"
-        column width=40 height=320 flex-shrink=0
-          column height=140
-          column height=20 scroll-margin-top=3 scroll-margin-bottom=-1 scroll-snap-align=(stage == 0 ? "start" : stage == 1 ? "center" : "end")
-"#,
-    ).unwrap();
-    fs::write(
-        dir.join("app.json"),
-        serde_json::json!({
-            "app":{"name":"ScrollActions","id":"org.example.scrollactions"},
-            "host":{"macos":{"workerEngine":worker}}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let out = if worker {
-        "target/macos-scroll-actions"
-    } else {
-        "target/macos-scroll-actions-direct"
-    };
-    let fixture = include_str!("ScrollWindow.swift");
-    let _home = exercise_window(
-        dir,
-        &workspace_root().join(out),
-        "ScrollActions",
-        &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
-    );
 }
 
 #[test]
@@ -547,6 +381,19 @@ component App:
 }
 
 #[test]
+#[ignore = "reads the measured keys in a live AppKit window"]
+fn visible_keys_follow_the_clip_and_collection() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "VisibleKeys",
+            include_str!("../../../../apps/apple-list/visible.contract"),
+            include_str!("VisibleKeys.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares zoomed list clearance with the AppKit window on both delivery paths"]
 fn zoomed_navigation_scroll() {
     for worker in [false, true] {
@@ -562,66 +409,7 @@ fn zoomed_navigation_scroll() {
 #[test]
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
-    let source = r#"
-type Rect = { x: number, y: number, width: number, height: number }
-type Insets = { top: number, right: number, bottom: number, left: number }
-type ChainEntry = { number: number?, relation: string?, kinds: string[], frame: Rect?, insets: Insets? }
-type Chain = { available: bool, generation: number, entries: ChainEntry[]? }
-fn raw(e: ChainEntry) -> number = match e.insets { case some(i) => i.top, case none => -1 }
-fn entriesOf(c: Chain) -> ChainEntry[] = match c.entries { case some(list) => list, case none => [] }
-fn relationTop(c: Chain, kind: string) -> number = match entriesOf(c).filter(e => match e.relation { case some(r) => r == kind, case none => false }).at(0) { case some(e) => raw(e), case none => -2 }
-fn firstTop(c: Chain) -> number = match c.entries { case some(es) => match es.at(0) { case some(e) => raw(e), case none => -2 }, case none => -3 }
-type ScrollReading = { adjustedContentInset: Insets, frameLayoutGuide: Rect, contentLayoutGuide: Rect }
-fn describeRect(r: Rect) -> string = `${round(r.x)},${round(r.y)},${round(r.width)},${round(r.height)}`
-type ScrollBox = { scroll: ScrollReading? }
-fn describe(e: Insets) -> string = `${e.top},${e.right},${e.bottom},${e.left}`
-type Areas = { auxiliaryTopLeftArea: Rect?, auxiliaryTopRightArea: Rect? }
-type Box = { available: bool, generation: number, frame: Rect?, chrome: Areas? }
-fn area(r: Rect?) -> string = match r { case some(f) => describeRect(f), case none => "missing" }
-fn areas(b: Box) -> string = match b.chrome { case some(c) => area(c.auxiliaryTopLeftArea) + "/" + area(c.auxiliaryTopRightArea), case none => "absent" }
-fn heightOf(b: Box) -> number = match b.frame { case some(r) => r.height, case none => -1 }
-component App
-  resource port = exactGeometry("measured") as shape ScrollBox
-  resource chain = exactNativeChain("sa-mac-content") as shape Chain
-  resource content = exactGeometry("sa-mac-content") as shape Box
-  resource screen = exactGeometry("sa-mac-screen") as shape Box
-  state covered = false
-  state margins = false
-  action adjust
-    margins = !margins
-  state rows = range(80)
-  state answer = ""
-  action sample
-    let box = frame("badge")
-    answer = `${round(box.x)},${round(box.y)},${round(box.width)},${round(box.height)}`
-  action toggle
-    covered = !covered
-  view
-    main viewport-fit=(covered ? "cover" : "auto") width="100%" height="100%"
-      column id="sa-mac-content" height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="content"
-      column id="sa-mac-screen" height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
-      text `${round(heightOf(content))},${round(heightOf(screen))}` testId="readout"
-      text `${round(relationTop(chain, "window-content"))},${round(relationTop(chain, "screen"))},${round(firstTop(chain))},${round(relationTop(chain, "root"))}` testId="native"
-      text areas(content) testId="areas"
-      column height="env(safe-area-inset-top)" testId="view"
-      column width=100 height=80 scale=0.5 translate="10% 25%"
-        column id="badge" width=40 height=20 translate="6px 4px" rotate="90deg" testId="badge"
-      text answer testId="answer"
-      button "Sample" press=sample testId="sample"
-      button "Toggle" press=toggle testId="toggle"
-      button "Adjust" press=adjust testId="adjust"
-      text (match port.scroll { case some(s) => describe(s.adjustedContentInset), case none => "absent" }) testId="adjusted"
-      text (match port.scroll { case some(s) => describeRect(s.frameLayoutGuide), case none => "absent" }) testId="frame-guide"
-      text (match port.scroll { case some(s) => describeRect(s.contentLayoutGuide), case none => "absent" }) testId="content-guide"
-      list id="measured" virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40 testId="port"
-        -exact-scroll-content-inset=(margins ? "12px 4px 14px 6px" : "unset")
-        -exact-scroll-indicator-adjustment=(margins ? "none" : "unset")
-        -exact-scroll-vertical-indicator-insets=(margins ? "18px 90px 17px" : "unset")
-        -exact-scroll-horizontal-indicator-insets=(margins ? "80px 11px 70px 8px" : "unset")
-        for i in rows key=`r${i}`
-          row height=40
-            text `Message ${i}`
-"#;
+    let source = include_str!("window-insets.contract");
     for worker in [false, true] {
         exercise_list_fixture(worker, "Bands", source, include_str!("WindowInsets.swift"));
     }
@@ -793,6 +581,17 @@ fn swipes_on_main() {
     exercise_swipes(false);
 }
 
+#[test]
+#[ignore = "samples the two hints in a swiped AppKit card"]
+fn swipe_progress_and_a_new_knee_during_return() {
+    exercise_list_fixture(
+        false,
+        "SwipeProgress",
+        include_str!("swipe-progress.contract"),
+        include_str!("SwipeProgress.swift"),
+    );
+}
+
 fn exercise_swipes(worker: bool) {
     exercise_list_fixture(
         worker,
@@ -895,7 +694,9 @@ fn swipe_actions_say_when_they_open_and_close_on_appkit() {
         exercise_list_fixture(
             worker,
             "SwipeState",
-            include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract"),
+            // AppKit admits only immediate offset writes.
+            &include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract")
+                .replace(r#" scroll-behavior="smooth""#, ""),
             include_str!("SwipeStateWindow.swift"),
         );
     }
@@ -1424,6 +1225,17 @@ fn pan_clauses() {
 }
 
 #[test]
+#[ignore = "samples a keyed word moving in an AppKit list"]
+fn kana_move() {
+    exercise_list_fixture(
+        true,
+        "Kana",
+        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
+        include_str!("KanaWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "posts mouse drags to competing pan clauses with a worker"]
 fn pan_clauses_on_appkit() {
     exercise_pans(true);
@@ -1468,4 +1280,66 @@ fn scroll_drag_toolbar() {
             include_str!("ScrollDrag.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "moves a search label in an AppKit window"]
+fn shared_label_on_appkit() {
+    for rtl in [false, true] {
+        let source = include_str!("../../../../contract/corpus/shared-elements.contract")
+            .replace(
+                "  view:",
+                "  action restore:\n    motion(transition=\"none\")\n    open = true\n  view:",
+            )
+            .replace(
+                "      if open:\n        box",
+                "      button \"Restore\" press=restore testId=\"restore\"\n      if open:\n        box",
+            )
+            .replace(
+                "text \"Find\" sharedElement=\"label\" class=Photo testId=\"leading\"",
+                "text \"Find\" font-size=28 sharedElement=\"label\" class=Photo testId=\"leading\"",
+            )
+            .replace(
+                "column testId",
+                if rtl {
+                    "column direction=\"rtl\" testId"
+                } else {
+                    "column testId"
+                },
+            );
+        let fixture = include_str!("LabelsWindow.swift");
+        exercise_list_fixture(
+            false,
+            "Labels",
+            &source,
+            &format!("private let rtl = {rtl}\n{fixture}"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "settles a shelf in an AppKit window with each engine owner"]
+fn snap_changes_on_appkit() {
+    let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");
+    // The worker owns the engine only in a workspace or an app with a virtual list.
+    let with_list = format!(
+        r#"{shelf}      list height=80 estimated-item-height=80 virtualized=true listStyle="none":
+        for chapter in [1, 2, 3, 4] key=chapter:
+          text chapter height=80
+"#
+    );
+    for (worker, source) in [(false, shelf), (true, with_list.as_str())] {
+        exercise_list_fixture(worker, "Shelf", source, include_str!("Shelf.swift"));
+    }
+}
+
+#[test]
+#[ignore = "waits for motions in a window"]
+fn motion_results() {
+    exercise_list_fixture(
+        false,
+        "MotionResults",
+        include_str!("motion-results.contract"),
+        include_str!("MotionResultsWindow.swift"),
+    );
 }

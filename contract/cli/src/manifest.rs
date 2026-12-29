@@ -122,6 +122,18 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// Public HTTPS origin for browsing activities.
+    pub fn handoff_origin(&self) -> Result<&str, String> {
+        self.json["app"]["origin"].as_str().filter(|url| {
+            url.strip_prefix("https://").is_some_and(|authority| {
+                !authority.trim_end_matches('/').contains(['/', '\\', '?', '#', '@'])
+                    && !authority.ends_with("//")
+                    && !authority.contains(char::is_whitespace)
+                    && exact_grants::origin_of(url).is_ok()
+            })
+        }).ok_or_else(|| "Set app.origin to an HTTPS origin such as https://example.org or remove handoff=true from the route.".into())
+    }
+
     /// The standalone iOS host links the passive update observer only on request.
     pub fn frame_health_core(&self) -> bool {
         self.json["frame_health"]["mode"] == "core"
@@ -129,10 +141,17 @@ impl Manifest {
 
     /// Whether the app lets a module run at each start of the process.
     pub fn runs_at_launch(&self) -> bool {
-        let grants = self.json["grants"].as_array();
-        grants.is_some_and(|grants| {
-            (grants.iter()).any(|grant| grant == exact_module_schema::local::LAUNCH)
-        })
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::LAUNCH)
+    }
+
+    /// Whether the app lets a Swift provider open a route from a Spotlight selection.
+    pub fn maps_spotlight(&self) -> bool {
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::SPOTLIGHT)
+    }
+
+    /// The module SDK can run launch callbacks but lacks the background task coordinator.
+    pub fn launch_needs_standalone(&self) -> bool {
+        self.runs_at_launch() && self.json["background_tasks"].get(0).is_some()
     }
 
     /// Check standalone features before dispatch to a linker or desktop packager.
@@ -146,7 +165,7 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or launch hook.
+                    // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or module background task.
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
@@ -155,7 +174,8 @@ impl Manifest {
                             || m.json["widgets"].get(0).is_some()
                             || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
-                            || m.runs_at_launch()))
+                            || m.launch_needs_standalone()
+                            || m.maps_spotlight()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }

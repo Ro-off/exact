@@ -11,6 +11,8 @@ use exact_plan::{
 
 mod buttons;
 mod scroll;
+#[cfg(test)]
+mod tests;
 pub use buttons::*;
 pub use scroll::*;
 
@@ -481,7 +483,8 @@ impl Site {
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
-            selection_change: node.node_type == NodeType::TextInput as u8
+            selection_change: (node.node_type == NodeType::TextInput as u8
+                || Site::SELECTION && node.node_type == NodeType::Text as u8)
                 && handles(p, &node, EventKind::Selectionchange),
             #[cfg(exact_native)]
             composition_start: cfg!(any(not(exact_core_product), exact_composition))
@@ -511,15 +514,14 @@ impl Site {
         }
     }
 
-    /// Only a compiler default can yield to the native column material.
+    /// A pushed page can have no background binding at all. A named scroll
+    /// yields only a fill the compiler supplied.
     #[cfg(exact_native)]
-    pub fn implicit_background(&self, p: &Plan) -> bool {
-        if (p.route_inspectors.is_empty() && p.route_splits.is_empty())
-            || self.declaration == crate::lists::VIEW
-        {
+    pub fn implicit_background(&self, p: &Plan, page: bool) -> bool {
+        if self.declaration == crate::lists::VIEW {
             return false;
         }
-        let mut found = false;
+        let mut found = page;
         for b in node_bindings(p, &p.node(NodesId(self.declaration))) {
             if b.is_style(StyleId::BackgroundColor) {
                 if b.written {
@@ -656,8 +658,8 @@ pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
 }
 
-/// Whether the corner of this binding can follow the box around.
-pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
+/// Whether a corner can follow the box around it. Share the string search across all corners.
+pub fn follows_box_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     use StyleId::{
         BorderRadiusBottomLeft, BorderRadiusBottomRight, BorderRadiusTopLeft, BorderRadiusTopRight,
     };
@@ -667,35 +669,45 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
         BorderRadiusBottomRight,
         BorderRadiusBottomLeft,
     ];
-    let follows = |word: &str| {
+    let follows = word_test(p, |word| {
         let mut parts = word.split(['(', ',', ')']);
         parts.any(|part| part.trim().eq_ignore_ascii_case("-exact-concentric"))
-    };
-    corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
+    });
+    move |b| corners.into_iter().any(|corner| b.is_style(corner)) && follows(b)
 }
 
-/// Whether this style can read the display's corner radius.
-pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
+/// Whether a style can read the display's corner radius. Keep the test for all the bindings of a
+/// pass: it searches the plan's strings at most once.
+pub fn display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     // CSS allows a comment before the name, and its first `-` as an escape.
-    let reads = |word: &str| {
+    let reads = word_test(p, |word| {
         let word = word.to_ascii_lowercase();
         word.contains("env(") && word.contains("exact-display-corner-radius")
-    };
-    b.kind == BindingKind::Style && can_say(p, b, reads)
+    });
+    move |b| b.kind == BindingKind::Style && reads(b)
 }
 
 /// Whether the plan can read the display's corner radius.
 pub fn uses_display_corner(p: &Plan) -> bool {
-    let mut nodes = p.nodes.iter();
-    nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
+    let reads = display_corner_test(p);
+    p.nodes
+        .iter()
+        .any(|node| node_bindings(p, &node).any(|b| reads(&b)))
 }
 
 /// Whether a resource reads how the screen is turned.
 pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
-    p.str(r.source) == "exactViewport"
-        && ["orientationType", "orientationAngle"]
-            .iter()
-            .any(|field| p.field_index(r.ty, field).is_some())
+    reads_viewport(p, r, &["orientationType", "orientationAngle"])
+}
+
+/// Whether a resource reads which pointers the device has.
+pub fn reads_pointers(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
+    reads_viewport(p, r, &["pointer", "hover", "anyPointer", "anyHover"])
+}
+
+fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bool {
+    let reads = |field: &&str| p.field_index(r.ty, field).is_some();
+    p.str(r.source) == "exactViewport" && fields.iter().any(reads)
 }
 
 /// Whether this binding can put room between lines that keep their height.
@@ -709,12 +721,23 @@ pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
 
 /// Whether the binding can have such a word. An open value counts when the plan holds one.
 fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
-    let mut known = false;
-    let closed = crate::binding_closed_values(p, b, |value| {
-        known |= value.as_str().is_some_and(&such);
-        Some(())
-    });
-    known || closed.is_none() && p.strings.iter().any(such)
+    word_test(p, such)(b)
+}
+
+/// `can_say` for many bindings, with one search of the plan's strings for all of them.
+fn word_test<'a>(
+    p: &'a Plan,
+    such: impl Fn(&str) -> bool + 'a,
+) -> impl Fn(&BindingsRow) -> bool + 'a {
+    let in_pool = core::cell::OnceCell::new();
+    move |b| {
+        let mut known = false;
+        let closed = crate::binding_closed_values(p, b, |value| {
+            known |= value.as_str().is_some_and(&such);
+            Some(())
+        });
+        known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(&such))
+    }
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
@@ -877,7 +900,16 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-fn color_input(p: &Plan, n: &NodesRow) -> bool {
+/// The box of a control. Only a date input for one day shows the button that the host measures.
+pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
+    let kind = form_control(p, n)?;
+    let days = cfg!(exact_date_metrics)
+        && kind == LayoutKind::Date
+        && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    Some(if days { LayoutKind::Dates } else { kind })
+}
+
+pub(super) fn color_input(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 
@@ -1108,6 +1140,17 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
+/// The `markup` of a field that shows Markdown, now or once a bound mode turns it on.
+pub fn markdown_field(p: &Plan, node: &NodesRow) -> Option<exact_plan::BindingsId> {
+    if node.node_type != NodeType::TextInput as u8 {
+        return None;
+    }
+    node.bindings.iter().find(|&id| {
+        let b = p.binding(id);
+        b.is_prop(PropId::Markup) && b.direct_text(p) != Some("none")
+    })
+}
+
 /// Whether an element hears its selection change.
 pub fn selection_events(p: &Plan) -> bool {
     p.handlers
@@ -1251,7 +1294,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         Some(NodeType::Control) => button(p, n)
             .then_some(LayoutKind::Button)
             .or_else(|| progress(p, n))
-            .or_else(|| form_control(p, n)),
+            .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
         Some(NodeType::View) => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),

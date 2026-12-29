@@ -281,7 +281,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
+    include_str!("../../clip/InsetClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../scroll/SnapChanges.swift"),
     include_str!("../../swift/SnapRests.swift"),
     include_str!("../../list-placement/AppliedPlacement.swift"),
     include_str!("../../list-placement/ListPlacement.swift"),
@@ -527,6 +529,7 @@ const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
     include_str!("navigation/BackTransition.swift"),
     include_str!("../../swift/ClockScreen.swift"),
+    include_str!("../../accessibility/BarActions.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -570,6 +573,10 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
+        "../panes/BarCommands.swift",
+        "../panes/BarGroups.swift",
+        "../panes/BarPlacement.swift",
+        "../panes/BarPriority.swift",
         "../panes/BarAxis.swift",
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
@@ -579,6 +586,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../title/TitleView.swift",
         "../title/Wordmark.swift",
         "../controls/RepeatTap.swift",
+        "../title/TitleEditor.swift",
         "../title/TitleSegments.swift",
         "../keyboard/CommandTarget.swift",
         "../title/BackTitle.swift",
@@ -626,6 +634,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if !stdout.contains("CHROME_PRIORITY") {
+        seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
+    }
     seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
         (
             "if #available(iOS 27, *) { return inherited }",
@@ -688,6 +699,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
     let scopes = root.join("apple/controls/HeaderScopes.swift");
+    let filters = root.join("apple/scene/SearchFilters.swift");
+    let tokens = root.join("apple/search/SearchTokens.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -699,16 +712,29 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
+    let gates = &applier[applier.find("  typealias HiddenProjection").unwrap()
+        ..applier.find("  @discardableResult").unwrap()];
+    let retire = &field[field
+        .find("    if let field = input as? UITextField {\n      retireSuggestions")
+        .unwrap()
+        ..field
+            .find("    (fieldValues[id], dirtyFields[id], composingFields[id])")
+            .unwrap()];
     let search = applier.find("    prepareHeaderSearch(").unwrap();
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
 {detach}
 typealias TextInputView = UITextField
+extension UITextField {{ var textInputText: String {{ text ?? "" }} }}
 {offsets}
 {}
 extension SessionView {{
 {}
+{gates}
+  func retireEditor(_ input: UIView) {{
+{retire}
+  }}
   func applySearchRemoval(_ snapshot: Snapshot) {{
     let navChanged = false, generations: Set<UInt32> = [], itemRoutes: Set<UInt32> = [10]
     var revision = Revision()
@@ -762,7 +788,8 @@ extension SessionView {{
     let build = |field: &Path| {
         compile_swift(
             &[
-                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
+                &seed, field, &controls, &options, &segments, &scopes, &filters, &tokens, &margins,
+                &probe,
             ],
             &[],
             &bin,
@@ -1127,6 +1154,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
     let source = root.join("apple/panes/ArrangementBar.swift");
     let host_source = root.join("apple/panes/ArrangementHost.swift");
+    let route = root.join("apple/panes/RouteBar.swift");
     let pane_source = root.join("apple/panes/ContentPane.swift");
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
@@ -1153,6 +1181,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &source,
             &host_source,
             &pane_source,
+            &route,
             &join_path,
             &mount_path,
             &clock,
@@ -1217,6 +1246,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &seed,
                 &host_source,
                 &pane_source,
+                &route,
                 &join_path,
                 &mount_path,
                 &clock,
@@ -1234,6 +1264,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let host_text = fs::read_to_string(&host_source).unwrap();
     let host_seed = tmp.path().join("ArrangementHost.swift");
     for (from, to, failure) in [
+        (
+            "    routeBars()\n    for (pair, settings) in bars",
+            "    for (pair, settings) in bars",
+            "route defaults lost during release",
+        ),
         (
             "joinLayout(host) { controller.view.frame = frame }",
             "controller.view.frame = frame",
@@ -1257,10 +1292,14 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     ] {
         assert_eq!(host_text.matches(from).count() + mount.matches(from).count(), 1, "{from}");
         fs::write(&mount_path, mount.replace(from, to)).unwrap();
-        fs::write(&host_seed, host_text.replace(from, to)).unwrap();
+        let mut mutated = host_text.replace(from, to);
+        if from.contains("routeBars()") {
+            mutated = mutated.replace("    var bars:", "    routeBars()\n    var bars:");
+        }
+        fs::write(&host_seed, mutated).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &[&source, &host_seed, &pane_source, &route, &join_path, &mount_path, &clock, &probe],
             &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );

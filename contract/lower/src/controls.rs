@@ -19,6 +19,31 @@ use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
+pub(crate) fn check_title_editor(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+    placement: &contract_syntax::Attr,
+) -> Result<(), LowerError> {
+    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
+    if tag == "input"
+        && parent == Some("header")
+        && matches!(value("type"), Some(Expr::Str(t, _)) if t == "text")
+        && matches!(placement.value, Expr::Str(..))
+        && value("value").is_some()
+        && value("change").is_some()
+        && value("aria-label")
+            .is_some_and(|label| !matches!(label, Expr::Str(s, _) if s.trim().is_empty()))
+    {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        r#"Use toolbarPlacement="title" on an input type="text" with value, change and a nonblank aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
+        placement.span,
+    )
+}
+
 pub(crate) fn labelable(tag: &str) -> bool {
     matches!(tag, "input" | "textarea" | "select")
 }
@@ -158,6 +183,7 @@ pub(crate) fn check_link_interactions(
     let (mut drag_first, mut drop_first, mut springload) = (None, None, None);
     for a in attrs {
         match a.name.as_str() {
+            "dataTransfer" if attrs.iter().any(|a| a.name == "reorderFor") => {}
             "draggable"
             | "dataTransfer"
             | "dragstart"
@@ -999,6 +1025,7 @@ impl Lowerer<'_> {
                 // D5); a row that only closes its popover or dialog — a confirmation's
                 // action or cancel — is not an invoker.
                 "popovertarget" => {}
+                "commandfor" if crate::menus::scan_text(attrs) => {}
                 "commandfor" if attrs.iter().find(|a| a.name == "command").is_some_and(|a| {
                     literals(&a.value).is_some_and(|commands| commands.iter().all(|c| matches!(*c, "close" | "show-modal" | "show-popover" | "toggle-popover")))
                 }) => {}

@@ -150,6 +150,28 @@ fn swift_dispatch_preserves_underscores_in_argument_types() {
 }
 
 #[test]
+fn swift_byte_argument_uses_a_call_label_for_a_keyword() {
+    let bindings = meter_bindings("module:\n  async echo(self: bytes) -> bytes\n");
+    assert!(
+        bindings.contains("LocalMeter_EchoArgs(self: try await"),
+        "{bindings}"
+    );
+}
+
+#[test]
+fn swift_checks_cancellation_between_the_bytes_and_the_provider() {
+    let bindings = meter_bindings("module:\n  async store(image: bytes) -> string\n");
+    let (_, after) = bindings
+        .split_once("try await ExactByteLayout.argument(")
+        .unwrap_or_else(|| panic!("{bindings}"));
+    let (before, _) = after.split_once("provider.store(").unwrap();
+    assert!(
+        before.contains("try Swift.Task.checkCancellation()"),
+        "{bindings}"
+    );
+}
+
+#[test]
 fn swift_checks_cancellation_before_encoding_a_task_record_with_bytes() {
     let bindings =
         meter_bindings("type Task = { payload: bytes }\nmodule:\n  async read() -> Task\n");
@@ -327,6 +349,33 @@ fn reading_desk_builds_linked_providers_first_and_keeps_sibling_order() {
 }
 
 #[test]
+fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(&entry, "component App:\n  view:\n    sample-panel\n").unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let apple = root.join("modules/apple");
+    fs::create_dir_all(&apple).unwrap();
+    fs::write(apple.join("Panel.swift"), "import Panel").unwrap();
+    let selected = || {
+        resolve(&plan, root, Target::Ios)
+            .unwrap()
+            .may_embed_controller()
+    };
+    assert!(!selected());
+    let sdk = apple.join("SDK/Panel");
+    fs::create_dir_all(&sdk).unwrap();
+    fs::write(sdk.join("Package.swift"), "").unwrap();
+    assert!(selected());
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -352,12 +401,52 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     let providers = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(providers.providers.len(), 2);
     assert!(providers.independent_providers());
+    let mut installed = Packages::default();
+    installed.enable_installed_abi();
+    assert!(installed.may_embed_controller());
     let sibling = root.join("modules/other/ios/Provider.swift");
-    fs::write(&sibling, "import LocalFirst").unwrap();
+    fs::write(
+        &sibling,
+        r##"class Card {
+        // override var viewController: UIViewController? { nil }
+        /* outer /* nested */ var viewController */
+        let log = "var viewController"
+        let message = "title \(label ?? "var viewController")"
+        let example = #"""
+            class Sample { var viewController: UIViewController? }
+            """#
+        var viewControllerName = ""
+        func show() { var viewController = 0 }
+    }
+    struct State { var viewController: Int }"##,
+    )
+    .unwrap();
+    assert!(!providers.may_embed_controller());
+    fs::write(
+        &sibling,
+        "import LocalFirst\nclass Card: LocalOther_MapView { override var /* child */ viewController: UIViewController? { dictionary } }",
+    )
+    .unwrap();
+    assert!(providers.may_embed_controller());
     assert!(!providers.independent_providers());
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());
     fs::write(sibling, "").unwrap();
+    let binary = root.join("modules/first/ios/Frameworks/iphoneos/Card.framework");
+    fs::create_dir_all(&binary).unwrap();
+    assert!(resolve(&plan, root, Target::Ios)
+        .unwrap()
+        .may_embed_controller());
+    fs::rename(
+        root.join("modules/first/ios/Frameworks"),
+        root.join("saved"),
+    )
+    .unwrap();
+    let package = root.join("modules/other/apple/SDK/Card");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("Package.swift"), "").unwrap();
+    let packaged = resolve(&plan, root, Target::Ios).unwrap();
+    assert!(packaged.has_swift_packages() && packaged.may_embed_controller());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());
@@ -452,6 +541,7 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
 type Row = {{ id: int, exactCheckedIntegers: boolean }}
 type Deadline = {{ due: number?, day: string }}
 type WordPage = {{ rows: Row[], payload: bytes }}
+type UndoArgs = {{ changed: boolean, remaining: number }}
 type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
 module:
   requires media.camera
@@ -472,6 +562,10 @@ module:
     prop class: string
     event import(value: string)
     command default(inout: string) once
+    command undo(count: number) -> UndoArgs once
+    command inspect(inout: bytes) -> bytes once
+    command index() -> int once
+    command selection() -> string? once
 "
             ),
         )
@@ -561,12 +655,14 @@ typealias SceneNativeEvent = ExactNativeAction
       let reply = try await LocalOneInvoke(module, "report", context, input)
       try checkRecord(reply, Data(report.utf8))
     }
-    let echo = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"YWJj"}"#.utf8))
+    let echo = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"YWJj","extra":1}"#.utf8))
     precondition(String(decoding: echo, as: UTF8.self) == #""YWJj""#)
-    do {
-      _ = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"AB=="}"#.utf8))
-      fatalError("noncanonical base64 was accepted")
-    } catch {}
+    for invalid in [#"{"value":"AB=="}"#, #"{"value":null}"#, "{}"] {
+      do {
+        _ = try await LocalOneInvoke(module, "echo", context, Data(invalid.utf8))
+        fatalError("invalid bytes were accepted")
+      } catch ModuleCallError.declaredRefusal {}
+    }
     let sdk = ExactSDKHost(anchor: host)
     let owner = module.context
     let request = CallContext(sessionId: 1, generation: 7, owner: 1, requestId: 2, origin: .userGesture, userActivation: true, foreground: true)
@@ -677,12 +773,13 @@ typealias SceneNativeEvent = ExactNativeAction
     manager.applied(true)
     let old = mount.instance!
     let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "default", args: ["inout": "focus"])
-    precondition(focus())
+    let unit = Data("null".utf8)
+    precondition(try! focus() == unit)
     show("one", 1)
     precondition(old === mount.instance)
     show("one", 2)
     manager.applied(true)
-    precondition(old !== mount.instance && !focus())
+    precondition(old !== mount.instance && (try! focus()) == nil)
     old.events.message("late")
     show("two", 2)
     manager.applied(true)
@@ -695,6 +792,7 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(event["exact:event"] as? String == "import" && event["args"] as? [String] == ["focus"])
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
+    try verifyCommandReplies()
     await verifyRequestRetirement()
     refusePresentations()
     await verifyScreenWait()
@@ -711,7 +809,8 @@ typealias SceneNativeEvent = ExactNativeAction
       AppModuleHost.owned(by: owner).applied(true)
     }
     func target(_ owner: NSView, _ id: String) -> () -> Bool {
-      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
+      let apply = AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
+      return { try! apply() == unit }
     }
     bind(a, first, "box", 1)
     bind(b, second, "box", 2)
@@ -938,7 +1037,7 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         packages.emit_registration(&mut out, Composition::Embedded);
         out
     };
-    let launch = "host.module(LocalRecorderProvider()) { LocalRecorderLaunch(module) }";
+    let launch = "resolve(LocalRecorderProvider()) { LocalRecorderLaunch(module) }";
     assert!(registry(&recorder).contains(launch));
     assert!(recorder.providers[0].bindings.contains("?.launch()"));
     assert!(!recorder.can_reuse_host());
@@ -948,6 +1047,11 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         out.iter().any(|path| path.ends_with("ModuleLaunch.swift"))
     };
     assert!(hooked(&recorder));
+    assert!(recorder.can_register());
+    let mut installed = String::new();
+    recorder.emit_registration(&mut installed, Composition::Installed(app));
+    assert!(installed.contains(launch));
+    assert!(!installed.contains("AppModuleHost"));
 
     let map = app.join("modules/map");
     fs::create_dir_all(map.join("ios")).unwrap();

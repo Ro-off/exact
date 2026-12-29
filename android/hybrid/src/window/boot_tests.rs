@@ -300,6 +300,35 @@ component App:
     }
 }
 
+#[test]
+fn a_mouse_that_comes_and_goes_changes_the_pointers_at_hand() {
+    let plan = contract::compile(
+        r#"type Pointers = { pointer: string, hover: string, anyPointer: string[], anyHover: string }
+component App:
+  resource v = exactViewport() as shape Pointers
+  view:
+    text `${v.pointer} ${v.hover} ${v.anyPointer.join(",")} ${v.anyHover}`
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    assert!(session.set_dark(true));
+    // This test runs on a computer, where the mouse stays the main pointer.
+    for (kinds, expected) in [
+        (1, "coarse none coarse none"),
+        (3, "fine hover coarse,fine hover"),
+        (1, "coarse none coarse none"),
+        (2, "fine hover fine hover"),
+    ] {
+        assert!(session.set_pointers(kinds, 0), "{expected}");
+        session.take_and_acknowledge_delta().unwrap();
+        let texts = session.snapshot().tables().sides.texts;
+        assert!(texts.values().any(|(_, t)| t == expected), "{texts:?}");
+        assert!(!session.set_pointers(kinds, 0));
+        assert_eq!(session.engine().viewport_sample().preferences & 16, 16);
+    }
+}
+
 /// Chrome on Android gives the same pairs for these rotations.
 #[test]
 fn a_resize_carries_the_position_of_the_screen() {
@@ -1281,4 +1310,46 @@ fn a_restored_destination_selects_and_reaches_the_external_launcher() {
             Some("https://example.com/help")
         );
     }
+}
+
+#[cfg(feature = "ibex-carrier")]
+#[test]
+fn an_update_must_load_its_module_before_the_first_frame() {
+    let plan = contract::compile(
+        "component App\n  resource greeting = loadHello() as shape string else empty()\n  view\n    text greeting\n",
+    ).unwrap().encode();
+    let mut app = super::AndroidApp::from_bytes(&plan).unwrap();
+    app.release_sequence = 1;
+    let open = |source| {
+        let exact_js_ibex_compile::AppEntry::Standalone(ibc) =
+            exact_js_ibex_compile::compile_app_entry(source).unwrap()
+        else {
+            panic!("fixture has no imports");
+        };
+        Session::new_in_app_with_kept_and_ibc(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            None,
+            Some(ibc),
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+            || {},
+        )
+    };
+    let error = open(
+        r#"
+        export const grants = 'clock'
+        if (Date.now() > 0) throw new Error('failed at load')
+        export function loadHello() { return 'ok' }
+    "#,
+    )
+    .err()
+    .expect("a load failure must refuse the window");
+    assert!(error.contains("failed at load"), "{error}");
+    open("export function loadHello() { throw new Error('failed call') }").unwrap();
 }

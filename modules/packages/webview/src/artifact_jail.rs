@@ -8,7 +8,7 @@
 //!   `403` interceptor + `WebMessageListener` for the main frame). Both mobile hosts also remove
 //!   WebRTC, which no content policy covers. A web page cannot, so a document in the `<iframe>`
 //!   can still reach a server with it.
-//! - Typed `<= 4 KiB` gesture-gated, rate-limited `WidgetEvent` bridge, `--forma-*` token-only
+//! - Typed `<= 4 KiB` gesture-gated `WidgetEvent` bridge, whose rate the hosts limit, `--forma-*` token-only
 //!   CSS injection, `<= 60%` viewport height cap, and debounced resize-loop suppression.
 
 use serde::{Deserialize, Serialize};
@@ -17,11 +17,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ARTIFACT_EVENT_BYTES: usize = 4_096;
 pub const MAX_VIEWPORT_HEIGHT_FRACTION: f32 = 0.60;
 pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
-pub const MAX_EVENTS_PER_WINDOW: u32 = 10;
 
 /// Strict CSP shared by the Web sandbox origin and the iOS and Android sheets, which add a sandbox.
 /// Explicitly omits `data:image/svg+xml` from `img-src`.
 pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// Only images from this document may bypass the network block (LLP 1253.002 D10).
+pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+pub const READER_IMAGE_RULES: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^exact-reader://DOCUMENT/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#;
 
 /// Compiled `WKContentRuleList` JSON blocking every outbound network load on iOS.
 pub const IOS_WK_BLOCK_ALL_RULE_LIST_JSON: &str =
@@ -44,7 +47,7 @@ pub enum ArtifactJailError {
     SpoofedMessageSource,
     MissingUserGesture,
     PayloadTooLarge,
-    RateLimited,
+    MalformedEvent,
     DisallowedAction(String),
     UnsafeFormaCssVar(String),
     ResizeLoopSuppressed,
@@ -266,6 +269,16 @@ impl AndroidWebViewJail {
     }
 }
 
+/// What a document sends. A repeated or unknown field is an error, so the host and the app read the
+/// same action from one text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtifactEvent {
+    action: String,
+    #[serde(rename = "payload")]
+    _payload: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Shared Tier 2b artifact bridge & mobile sheet lifecycle controller (`LLP 1020` §1, §3).
 #[derive(Clone, Debug)]
 pub struct ArtifactSessionController {
@@ -275,7 +288,6 @@ pub struct ArtifactSessionController {
     pub viewport_height_px: f32,
     pub last_resize_ms: Option<u64>,
     pub clamped_height_px: f32,
-    pub events_in_window: u32,
     pub forma_vars: BTreeMap<String, String>,
     pub attribution_label: String,
 }
@@ -290,7 +302,6 @@ impl ArtifactSessionController {
             last_resize_ms: None,
             clamped_height_px: (viewport_height_px * 0.4)
                 .min(viewport_height_px * MAX_VIEWPORT_HEIGHT_FRACTION),
-            events_in_window: 0,
             forma_vars: BTreeMap::new(),
             attribution_label: "Generated artifact".into(),
         }
@@ -310,7 +321,6 @@ impl ArtifactSessionController {
     pub fn open_detent_sheet(&mut self, artifact_id: impl Into<String>, detent: SheetDetent) {
         self.active_sheet_artifact_id = Some(artifact_id.into());
         self.active_detent = Some(detent);
-        self.events_in_window = 0;
         self.last_resize_ms = None;
     }
 
@@ -378,26 +388,29 @@ impl ArtifactSessionController {
         Ok(clamped)
     }
 
-    /// Validate an outbound typed `WidgetEvent` from the jailed artifact.
+    /// Check a text of the jailed artifact: a JSON object with a registered `action` and an object
+    /// as its `payload`, sent after a person's gesture (`LLP 1020` §3).
     pub fn receive_widget_event(
-        &mut self,
-        action: &str,
-        payload_json: &str,
+        &self,
+        text: &str,
         user_gesture: bool,
     ) -> Result<(), ArtifactJailError> {
+        if text.len() > MAX_ARTIFACT_EVENT_BYTES {
+            return Err(ArtifactJailError::PayloadTooLarge);
+        }
+        // Serde also reads the fields of a struct from an array.
+        let event = text
+            .trim_start()
+            .starts_with('{')
+            .then(|| serde_json::from_str::<ArtifactEvent>(text).ok())
+            .flatten()
+            .ok_or(ArtifactJailError::MalformedEvent)?;
+        if !self.allowed_actions.contains(&event.action) {
+            return Err(ArtifactJailError::DisallowedAction(event.action));
+        }
         if !user_gesture {
             return Err(ArtifactJailError::MissingUserGesture);
         }
-        if payload_json.len() > MAX_ARTIFACT_EVENT_BYTES {
-            return Err(ArtifactJailError::PayloadTooLarge);
-        }
-        if !self.allowed_actions.contains(action) {
-            return Err(ArtifactJailError::DisallowedAction(action.to_owned()));
-        }
-        if self.events_in_window >= MAX_EVENTS_PER_WINDOW {
-            return Err(ArtifactJailError::RateLimited);
-        }
-        self.events_in_window += 1;
         Ok(())
     }
 }

@@ -8,6 +8,7 @@ import AppKit
   }
   override var inputContext: NSTextInputContext? { nil }
 
+  var reading = MacReadingOrder()
   private var acceptsPointer = true
   let selectionWatch = MacDocumentSelection()
   private var links: ParagraphLinks?
@@ -23,7 +24,7 @@ import AppKit
 
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
-    let lines = readerLines(source, reader)
+    let lines = readerLines(readerPunctuation(source, reader), reader)
     let text = placeAtoms(reader.links?.applying(.link, to: lines) ?? lines, reader)
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
@@ -47,7 +48,8 @@ import AppKit
     _ pointerNone: Bool
   ) {
     let old = reader(view)
-    guard let row: ExactSceneText = snapshot.row(id, .text), row.selectable != 0 else {
+    let row: ExactSceneText? = snapshot.row(id, .text)
+    guard (row?.selectable ?? 0) != 0 else {
       guard let old else { return }
       old.removeFromSuperview()
       view.needsDisplay = true
@@ -70,8 +72,10 @@ import AppKit
       view.addSubview(text, positioned: .below, relativeTo: nil)
       view.needsDisplay = true
     }
+    text.reading = MacReadingOrder(host: host, id: id)
     text.acceptsPointer = !pointerNone
     if let label = view.label, let container = text.textContainer {
+      orientReader(text, label, rect)
       let links = ParagraphLinks(snapshot, id, matching: label.text)
       // VoiceOver reads this text, and AppKit redraws a covered window later.
       if (label.ellipsis && view.needsDisplay) || macosHasLanguages || links != text.links
@@ -100,3 +104,5 @@ import AppKit
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }
+
+@inline(__always) private func readerPunctuation<T>(_ source: T, _: NSTextView) -> T { source }

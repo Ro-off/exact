@@ -213,9 +213,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn popover_open(&self, root: &TextNode) -> bool {
+        self.opened_in_test(root).is_some()
+    }
+
+    /// The place of a popover among those that this test has open, from the back.
+    pub(crate) fn opened_in_test(&self, root: &TextNode) -> Option<usize> {
+        let dev = self.inspect.dev.as_ref()?;
         let mount = (root.id, root.mount_generation);
-        let dev = self.inspect.dev.as_ref().expect("authored test");
-        dev.open_menu == Some(mount) || dev.open_panels.contains(&mount)
+        let mut open = dev.open_panels.iter().chain(&dev.open_menu);
+        open.position(|open| *open == mount)
     }
 
     /// Open or close a popover and send each `toggle` that follows. An automatic popover
@@ -313,6 +319,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         let any = !commands.is_empty();
         for (name, args) in commands {
+            let args = match args.as_slice() {
+                [Data::Record(_), ids @ ..] => ids,
+                ids => ids,
+            };
             let targets = self.command_targets();
             let slot = |arg: Option<&Data>| Some(targets.get(arg?.as_str()?)?.slot);
             let reader = self.session.as_ref().expect("open test").reader();

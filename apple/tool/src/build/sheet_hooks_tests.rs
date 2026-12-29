@@ -2,6 +2,44 @@
 use super::*;
 
 #[test]
+fn only_fitted_sheets_with_scroll_ports_link_the_axis_reader() {
+    let mut hooks = super::super::super::SwiftHooks {
+        window_host: true,
+        modal_sheets: true,
+        viewport: true,
+        scroll: true,
+        route_detents: vec![(2, vec!["large".into()])],
+        ..Default::default()
+    };
+    let mut output = String::new();
+    hooks.emit(&mut output);
+    assert!(!output.contains("func fittedAxis("));
+    hooks.route_detents.push((3, vec!["fit-content".into()]));
+    output.clear();
+    hooks.emit(&mut output);
+    let (_, axis) = output.split_once("func fittedAxis(").unwrap();
+    let (body, _) = axis.split_once("\n}").unwrap();
+    for term in [
+        "[3] as [UInt32]",
+        "entry.modal_group != 0",
+        "entry.presentation == ScenePresentation.sheet",
+        "chrome.scroll == id",
+        "extent?.report_axis",
+    ] {
+        assert!(body.contains(term), "{body}");
+    }
+    assert!(!body.contains("zoomLimit"));
+    hooks.scroll_zoom = true;
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(output.contains("zoomLimit(scene, id) == 0"));
+    hooks.scroll = false;
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(!output.contains("func fittedAxis("));
+}
+
+#[test]
 fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order() {
     let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
     for (resident, dynamic, navigation, canvas) in [
@@ -78,7 +116,7 @@ fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
         r#"
 routes nav:
   home "/":
-    form "/form" modal sizing="form" width=640 detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
+    form "/form" modal sizing="form" width=640 -exact-sheet-placement="trailing" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
       child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
     panel "/panel" modal detents="300 180" undimmed="300"
     fit "/fit" modal detents="fit-content"
@@ -92,6 +130,7 @@ component App:
     .unwrap();
     #[derive(Default)]
     struct Preferences {
+        placements: Vec<(u32, i32)>,
         sizes: Vec<(u32, bool, f64)>,
         options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
     }
@@ -118,13 +157,22 @@ component App:
             ));
         }
     }
+    extern "C" fn place(raw: *mut c_void, route: u32, placement: i32) {
+        unsafe {
+            (*raw.cast::<Preferences>())
+                .placements
+                .push((route, placement));
+        }
+    }
     let mut rows = Preferences::default();
     exact_apple_session::sheet_preferences(
         &plan,
         std::ptr::from_mut(&mut rows).cast(),
         size,
         options,
+        place,
     );
+    assert_eq!(rows.placements, [(2, 3)]);
     assert_eq!(rows.sizes, [(2, true, 640.), (3, false, 0.)]);
     assert_eq!(
         rows.options,
@@ -554,6 +602,40 @@ component App:
         emitted
     };
     let output = render(source, true);
+    assert!(!output.contains("preferredPlacement"));
+    let placed = render(
+        &source.replace(
+            "modal detents",
+            r#"modal -exact-sheet-placement="trailing" detents"#,
+        ),
+        true,
+    );
+    assert!(placed.contains("case 2: sheet.preferredPlacement = .trailing"));
+    assert!(!output.contains("reportSelectedStop"));
+    let listener = source
+        .replace(
+            "  view:",
+            "  action recordStop(word: string):\n    stop = word\n  view:",
+        )
+        .replace(
+            "navigationSelectedDetent=stop",
+            "-exact-detent-change=recordStop",
+        );
+    let observed = render(&listener, true);
+    assert!(observed.contains("sheetStopIds(view, root)?.firstIndex(of: id)"));
+    let controlled = render(
+        &listener.replace(
+            "-exact-detent-change",
+            "navigationSelectedDetent=stop -exact-detent-change",
+        ),
+        true,
+    );
+    assert!(controlled.contains("let ids = sheetStopIds(view, root)"));
+    assert!(!controlled.contains("row.sheet_stops"));
+    assert!(observed.contains("old.index == index"));
+    assert!(observed.contains("!snapshot.inert(root.node)"));
+    assert!(observed.contains("node.flags & SceneFlag.disabled == 0"));
+    assert!(observed.contains(".detentchange, request: root.visit"));
     assert!(!output.contains("applyRouteGrabber"));
     let only_grabber = source.replace(
         "navigationSelectedDetent=stop",
@@ -603,6 +685,85 @@ component App:
             .id,
         "lower-attr-value"
     );
+}
+
+#[test]
+fn only_a_page_that_limits_its_stops_links_their_change() {
+    let source = r#"
+routes nav:
+  home "/":
+    detail "/detail" modal detents="large 120" undimmed="120"
+component App:
+  state stop = ""
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if e.name == "detail":
+          column navigationKey=`${e.id}` navigationSelectedDetent=stop navigationDetent=(editing ? "large" : "120 large"):
+            text "Content"
+        else:
+          text "Home"
+"#;
+    let render = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let mut emitted = String::new();
+        hooks.emit(&mut emitted);
+        (hooks.sheet_stops, emitted)
+    };
+    let (limits, swift) = render(source);
+    assert!(limits);
+    // The page owns one table of identifiers, the change and the report without a limit.
+    for part in [
+        r#"case 2: ids = [.large, .init("exact.route.2.pt.1")]"#,
+        "let ids = sheetStopIds(view, root) else",
+        "sheet.largestUndimmedDetentIdentifier.flatMap(stops.firstIndex(of:))",
+        "\n  limitSheetStops(view, root, sheet)\n}",
+        "if change.offered {",
+        "func limitSheetStops(",
+    ] {
+        assert_eq!(swift.matches(part).count(), 1, "{part}");
+    }
+    let listening = source
+        .replace(
+            "  view:",
+            "  action report(word: string):\n    stop = word\n  view:",
+        )
+        .replace(
+            "navigationSelectedDetent=stop",
+            "navigationSelectedDetent=stop -exact-detent-change=report",
+        );
+    let (_, swift) = render(&listening);
+    assert_eq!(swift.matches("func sheetStopIds(").count(), 1);
+    assert!(swift.contains("sheetStopIds(view, root)?.firstIndex(of: id)"));
+    assert!(swift.contains("if change.offered {"));
+    let plain = source.replace(r#" navigationDetent=(editing ? "large" : "120 large")"#, "");
+    let (limits, swift) = render(&plain);
+    assert!(!limits);
+    for part in ["sheetStopIds", "limitSheetStops", "offered", "sheet_stops"] {
+        assert!(!swift.contains(part), "{part}");
+    }
+    // An installed app without that code refuses an update that needs it.
+    let settings =
+        |source: &str| super::super::numbered_settings(&contract::compile(source).unwrap());
+    assert_eq!(settings(source).replace("limits\n", ""), settings(&plain));
+    assert_ne!(settings(source), settings(&plain));
+    // Without a request or an undimmed limit the page still links the change.
+    let bare = source
+        .replace(" navigationSelectedDetent=stop", "")
+        .replace(r#" undimmed="120""#, "");
+    let (_, swift) = render(&bare);
+    assert!(swift.contains("func routeSheetOptions(") && swift.contains("if change.offered {"));
+    assert!(!swift.contains("requestedSheetStop("));
+    let other = bare.replace(
+        "component App:",
+        "    notes \"/notes\" modal detents=\"medium large\" undimmed=\"medium\"\ncomponent App:",
+    );
+    let (_, swift) = render(&other);
+    assert!(swift.contains("func reportSheetInteraction("));
+    assert!(!swift.contains("requestedSheetStop("));
 }
 
 #[test]

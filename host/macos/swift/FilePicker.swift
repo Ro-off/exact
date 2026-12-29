@@ -67,7 +67,9 @@ final class MacFilePicker: NSButton {
     if open?.sheetParent != nil { open?.cancel(nil) }
   }
 
-  @objc private func choose() {
+  @objc private func choose() { open(MacPickerFocus()) }
+
+  func open(_ focus: MacPickerFocus) {
     guard panel == nil, let window, window.attachedSheet == nil, owner != nil else { return }
     let panel = NSOpenPanel()
     panel.identifier = purpose
@@ -75,7 +77,9 @@ final class MacFilePicker: NSButton {
     panel.allowsMultipleSelection = flags & 32 != 0
     self.panel = panel
     panel.beginSheetModal(for: window) { [weak self] response in
-      self?.finish(panel, response == .OK ? panel.urls : [])
+      guard let self, self.panel === panel else { return }
+      focus.restore(host)
+      finish(panel, response == .OK ? panel.urls : [])
     }
   }
 
@@ -135,7 +139,7 @@ final class MacFilePicker: NSButton {
     // Both events carry the same files, so queue the second before the first can redraw.
     let taken = events.filter {
       postAppNativeEventWithRequest(
-        session, target, $0.rawValue, 0, value, snapshot, requireRun: true)
+        session, target, $0.rawValue, 0, value, snapshot)
     }
     host.take()
     return !taken.isEmpty

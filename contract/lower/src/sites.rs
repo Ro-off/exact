@@ -213,10 +213,16 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First task or request that asks whether its page is on screen.
+    pub visit_visible: Option<Span>,
+    /// First use of a component on a page that owns a task.
+    pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
+    /// First explicit placement on a sheet route.
+    pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
     /// Calls that can share app files. A computed list has no literal entries.
@@ -224,6 +230,8 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// A grip that offers both copy and move.
+    pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
     pub drag_files: Vec<Span>,
     /// What the source says about the paths in them.
@@ -264,8 +272,20 @@ pub struct Sites {
     pub folder_input: Option<Span>,
     /// First file input whose `accept` the app computes.
     pub computed_accept: Option<Span>,
+    /// First named group that always opens a menu.
+    pub compact_group: Option<Span>,
+    /// First editable navigation title.
+    pub title_editor: Option<Span>,
+    /// First button reserved for a navigation item’s trailing edge or overflow.
+    pub bar_placement: Option<Span>,
+    /// First priority on a button in the iOS bottom toolbar.
+    pub bottom_priority: Option<Span>,
+    /// First bar button with a visibility preference.
+    pub visibility_priority: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
+    /// First routed editor with a departure condition.
+    pub confirm_leave: Option<Span>,
     /// First route or navigation root that chooses how Back looks.
     pub back_display: Option<Span>,
     /// First search tab that stands apart.
@@ -282,6 +302,8 @@ pub struct Sites {
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
     pub escape_action: Option<Span>,
+    /// First list offering a VoiceOver rotor.
+    pub list_rotors: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
@@ -337,6 +359,8 @@ pub struct Sites {
     pub access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
+    /// First `-exact-scroller-style`, for host admission.
+    pub scroller_style: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.
@@ -703,6 +727,7 @@ impl Sites {
     pub(crate) fn declared(
         file: &contract_syntax::File,
         ex: &Expanded,
+        page_task: Option<Span>,
         capture: CaptureSites,
     ) -> Sites {
         let root = &ex.root;
@@ -759,6 +784,8 @@ impl Sites {
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
             region_tags: ex.region_instances.clone(),
+            visit_visible: ex.visit_visible,
+            page_task,
             timers: root.tasks.iter().map(|task| task.span).collect(),
             sequences: root
                 .sequences

@@ -8,6 +8,8 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[path = "count.rs"]
+mod count;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]
@@ -47,6 +49,11 @@ mod schemes;
 mod semantics;
 #[path = "sets.rs"]
 mod sets;
+#[path = "text_selection.rs"]
+mod text_selection;
+
+#[path = "sizes.rs"]
+mod sizes;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {

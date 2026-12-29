@@ -399,31 +399,21 @@ pub(crate) fn capture_nodes(
 }
 
 fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
-    let repeated = |id| {
-        plan.region(id).kind == RegionKind::Each
-            && !router_tabs(plan, id)
-            && entry_tabs(plan, id).is_none()
-    };
+    let ordinary = |id| !router_tabs(plan, id) && entry_tabs(plan, id).is_none();
     if places.iter().any(|&(_, arm)| plan.in_keyed_fill(arm)) {
         return true;
     }
     if shown == 1 {
-        let mut regions = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
-        return regions.any(|(_, id)| repeated(id));
+        let mut regions = places.iter().flat_map(|&(_, arm)| plan.repeat_regions(arm));
+        return regions.any(ordinary);
     }
     // With several paths, also check repeated siblings under any shared parent.
-    let mut parents = std::collections::HashSet::new();
-    for &(at, _) in places {
-        let path = crate::mode::ancestry(plan, at);
-        for parent in path.map(Some).chain([None]) {
-            if !parents.insert(parent) {
-                break;
-            }
-        }
-    }
+    let path = |&(at, _): &Place| crate::mode::ancestry(plan, at).map(Some).chain([None]);
+    let parents: std::collections::HashSet<_> = places.iter().flat_map(path).collect();
     !parents.is_empty()
         && plan.regions.iter().enumerate().any(|(i, row)| {
-            repeated(RegionsId(i as u32))
+            row.kind == RegionKind::Each
+                && ordinary(RegionsId(i as u32))
                 && parents.contains(&dom_parent(plan, row.parent, row.arm))
         })
 }
@@ -568,8 +558,8 @@ pub(crate) fn scroll_session(
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
         &capture,
         r#"}
-/*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*/
-function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){/*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/"#,
+/*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
+function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){/*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/"#,
         pick(direct, "if(r.isConnected&&record.scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },

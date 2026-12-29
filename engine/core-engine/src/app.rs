@@ -701,6 +701,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (!intents.is_empty()).then(|| intents.remove(0))
     }
 
+    /// A manually configured origin publishes all routes until the first declaration.
+    pub fn allows_handoff(&self) -> bool {
+        if self.plan.route_handoffs.is_empty() {
+            return true;
+        }
+        let Some((routes, value)) = self.session.as_ref().and_then(|s| s.route()) else {
+            return false;
+        };
+        let Some(name) = routes.top_name(value) else {
+            return false;
+        };
+        self.plan.route_handoffs.iter().any(|row| {
+            row.enabled && self.plan.str(self.plan.routes[row.route.0 as usize].name) == name
+        })
+    }
+
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
     /// (`LLP 1212.000` D3).
     pub fn target_content_identifier(&self) -> Option<String> {
@@ -731,6 +747,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
         fn keep<I, T, F>(command: &crate::HostCommand<I, T, F>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
+            #[cfg(exact_show_file)]
+            if matches!(command, crate::HostCommand::ShowFile(_)) {
+                return false;
+            }
             #[cfg(any(not(exact_core_product), exact_share_results))]
             if matches!(command, crate::HostCommand::ShareTicket(_)) {
                 return false;
@@ -989,6 +1009,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.settle_root_state(store.window_defaults.clone());
         }
+    }
+
+    /// Zero means the returning visit has no pending restoration lookup.
+    pub fn restoration_ticket(&self) -> u64 {
+        let Some(session) = self.session.as_ref() else {
+            return 0;
+        };
+        exact_core_plan::native_tables::restoration_resources(&self.plan)
+            .find_map(|index| match session.restoration_lookup(index)? {
+                (_, exact_core_plan::VisitLookup::Pending(cap)) => Some(cap.ticket()),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
 
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).

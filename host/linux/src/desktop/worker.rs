@@ -11,6 +11,7 @@ mod input;
 mod intersect;
 pub(super) mod lines;
 mod project;
+pub(super) mod sizes;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
@@ -142,7 +143,8 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
-    /// An element of the app asks when it comes into view.
+    pub watch_keys: Option<bool>,
+    /// The app asks when an element comes into view, or what is under a point.
     pub observed: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
@@ -164,6 +166,9 @@ pub(super) struct Frame {
     pub asked: Option<tray::Ask>,
     /// An action called `close()`. Such a frame carries nothing else.
     pub closes: bool,
+    /// Whether the window drops the selection of its paragraphs.
+    #[cfg(feature = "commands")]
+    pub unselect: bool,
     /// The app asked for the full screen, or for its window back. Such a frame carries
     /// nothing else.
     pub fill: Option<bool>,
@@ -319,8 +324,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
+        let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
-        let mut page = [0.; 2];
         let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
@@ -406,6 +411,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     pending = None;
                     shown = None;
                     watch = Default::default();
+                    sizes = Default::default();
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
@@ -451,7 +457,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             // What shows is known once the display has the last frame.
             if receipt.id > 0 && pending.is_none() && !host.stale() {
-                watch.report(host, visits.active, page)?;
+                // As in a browser, an element hears its size before what is in view.
+                sizes.report(host, visits.active)?;
+                if !host.stale() {
+                    watch.report(host, visits.active, seen.page)?;
+                }
             }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -475,6 +485,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     grouped = None;
                     shown = None;
                     watch = Default::default();
+                    sizes = Default::default();
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -719,7 +730,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
-                    observed,
+                    watch_keys: shown.is_none().then(|| api::keydown(plan)),
+                    observed: observed || surface.engine.reads_points(),
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -769,6 +781,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     receipt,
                     blur: host.blur(),
                     aim: host.aim(),
+                    #[cfg(feature = "commands")]
+                    unselect: host.take_unselect(),
                     #[cfg(feature = "providers")]
                     view_commands: host.view_commands(),
                 };
@@ -916,12 +930,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                action @ (Action::Appearance(_) | Action::Screen(_)) => {
+                action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
                     seen.hear(&action);
-                    continue;
-                }
-                Action::Page(at) => {
-                    page = at;
                     continue;
                 }
                 Action::Presented(id) => {
@@ -948,6 +958,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 _ if pending.is_some() && !draining && !flushing => {
                     // Focus loss and hide can suspend painting indefinitely.
                     // Process the earlier actions against the last displayed view.
+                    if matches!(&action, Action::RequestClose) {
+                        flushing = true;
+                    }
                     #[cfg(feature = "world-trial")]
                     if matches!(&action, Action::Canvas(event) if event.boundary()) {
                         flushing = true;
@@ -974,6 +987,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             prev.moved[0] += x;
                             prev.moved[1] += y;
                         }
+                        #[cfg(feature = "commands")]
+                        (Some(Action::Select(a, _)), Action::Select(b, _)) if a == b => {
+                            *queued.back_mut().unwrap() = action;
+                        }
                         (Some(Action::Size(w, h)), Action::Size(x, y)) => {
                             (*w, *h) = (*x, *y);
                         }
@@ -982,6 +999,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 _ => {}
+            }
+            if matches!(action, Action::RequestClose) {
+                host.input(action)?;
+                changed = true;
+                continue;
             }
             let surface = host.surface();
             let action = visits.validate(surface.engine, action);
@@ -1097,6 +1119,20 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                Action::Key(visit, focus, ..)
+                    if *visit == active
+                        && focus.is_none_or(|(node, generation)| {
+                            live(Target {
+                                visit: *visit,
+                                node,
+                                generation,
+                            }) && crate::host::displayed(surface.view.snapshot, node)
+                                && surface
+                                    .view
+                                    .snapshot
+                                    .item(node)
+                                    .is_some_and(|i| i.node.flags & flag::DISABLED == 0)
+                        }) => {}
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()
@@ -1110,6 +1146,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "commands")]
+                Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
+                    changed = true;
+                    let meta = surface.view.companion.nodes.get(&t.node);
+                    if !meta.is_some_and(|m| m.has_press) {
+                        use exact_core_engine::forms::ControlEdit;
+                        host.input(Action::Control(*t, ControlEdit::Toggle))?;
                         continue;
                     }
                 }
@@ -1133,6 +1179,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             || live(*t) && i.node.flags & flag::DISABLED == 0
                     }) => {}
                 #[cfg(feature = "commands")]
+                Action::Select(t, _) if live(*t) => {}
+                #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;
                     if shown(*t) != Some(picker.kind)
@@ -1143,6 +1191,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Selected(..) => {}
+                #[cfg(feature = "commands")]
+                Action::Formats(t, _) if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;

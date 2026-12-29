@@ -12,6 +12,11 @@ pub(super) fn resolve_packages(
     // App targets can import linked packages. Keep sibling imports in plan order.
     let mut ids: Vec<_> = local::provider_ids(plan).collect();
     ids.sort_by_key(|id| local::app_owned(id));
+    let images: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter_map(|n| exact_core_link::reader::illustration(plan, &n).map(|pair| pair.0))
+        .collect();
     for id in ids {
         let schemas = (
             exact_pkg_media::schema,
@@ -71,6 +76,7 @@ pub(super) fn resolve_packages(
         }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
+        result.launch_file |= access.names.iter().any(|name| name == "fs.read doc:/");
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
@@ -92,11 +98,26 @@ pub(super) fn resolve_packages(
             None
         } else {
             let folder = provider.directory.with_file_name("rust");
-            Some(Library::new(&schema, target, folder, provider.library)?)
+            let manifest;
+            let programs = if access.names.iter().any(|name| name == local::PROCESS_RUN) {
+                manifest = contract::Manifest::read(app)?;
+                local::programs(&manifest.json).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            Some(Library::new(
+                &schema,
+                target,
+                folder,
+                provider.library,
+                &programs,
+            )?)
         };
         let launches = access.names.iter().any(|name| name == local::LAUNCH);
         reject_if!(launches && library.is_some() =>
             "{id} requires {}, which needs a provider written in Swift", local::LAUNCH);
+        reject_if!(library.is_some() && images.iter().any(|key| key.starts_with(&format!("{id}."))) =>
+            "Use a Swift provider for `fetch=` in {id}.");
         if let Some(library) = &library {
             bindings = library.swift(&module)
         } else {
@@ -123,7 +144,13 @@ pub(super) fn resolve_packages(
                 "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
             )
             .unwrap();
-            super::super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
+            super::super::calls::adapter_for(
+                &schema,
+                &module,
+                &provider_type,
+                &images,
+                &mut bindings,
+            );
             super::super::views::emit(&schema, &module, &provider_type, &mut bindings);
         }
         if local::provider_interface(id) == local::NOTIFICATIONS
@@ -135,6 +162,20 @@ pub(super) fn resolve_packages(
             // It shows the reminders of an earlier run while the app is in front.
             writeln!(result.start, "  start({module}Provider())").unwrap();
         }
+        if access.names.iter().any(|name| name == local::SPOTLIGHT) {
+            reject_if!(library.is_some() =>
+                "{id} requires app.spotlight. Supply spotlightRoute(for:) in a Swift provider.");
+            reject_if!(plan.router.is_none() =>
+                "{id} requires app.spotlight. Declare routes in app.contract or remove the requirement.");
+            reject_if!(result.spotlight.is_some() =>
+                "Only one module can require app.spotlight. Keep it on the module that maps search results.");
+            result.spotlight = Some(module.clone());
+            writeln!(
+                bindings,
+                "@MainActor public func {module}SpotlightRoute(_ id: String) -> String {{ {provider_type}.spotlightRoute(for: id) }}"
+            )
+            .unwrap();
+        }
         if launches {
             // A provider without `launch()` fails to compile here.
             writeln!(
@@ -144,7 +185,7 @@ pub(super) fn resolve_packages(
             .unwrap();
             writeln!(
                 result.launch,
-                "  if let module = host.module({module}Provider()) {{ {module}Launch(module) }}"
+                "  if let module = resolve({module}Provider()) {{ {module}Launch(module) }}"
             )
             .unwrap();
         }

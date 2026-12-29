@@ -109,6 +109,8 @@ pub struct ClassifiedHost {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part_bytes: Option<u64>,
     pub host_id: String,
+    #[serde(skip)]
+    pub omits_split: bool,
     pub engine: String,
     pub style_column: String,
     pub host_digest: String,
@@ -288,6 +290,7 @@ pub(crate) fn classify_and_compile(
     let plan_bytes = plan.encode();
     let plan_digest = sha256_hex(&plan_bytes);
     let packages = plan.package_extensions();
+    let native_views = exact_core_link::plan_uses_native_views(&plan);
     let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
@@ -312,7 +315,14 @@ pub(crate) fn classify_and_compile(
                 "Use a host with the built-in copyText writer or a per-app link.",
             );
         }
-        classify_manifest(&manifest, template, unused, stock_copy, &mut reasons);
+        classify_manifest(
+            &manifest,
+            template,
+            unused,
+            stock_copy,
+            native_views,
+            &mut reasons,
+        );
         if req.app_dir.join("delivery.json").is_file() {
             push(
                 &mut reasons,
@@ -337,6 +347,7 @@ pub(crate) fn classify_and_compile(
             part_sha256: dev.part_pin.map(|p| p.sha256.clone()),
             part_bytes: dev.part_pin.map(|p| p.archive_bytes),
             host_id: template.id.clone(),
+            omits_split: !template.split_presenter && !plan.route_splits.is_empty(),
             engine: template.engine.clone(),
             style_column: template.style_column.clone(),
             host_digest: template.executable_sha256.clone(),
@@ -369,6 +380,7 @@ pub(crate) fn classify_and_compile(
         template.map_or(&manifest.name, |t| &t.executable_name),
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())?
     .with_languages(req.app_dir, &manifest)?;
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
@@ -376,7 +388,7 @@ pub(crate) fn classify_and_compile(
         &plist.bundle_id,
         req.sdk,
         development,
-        local || exact_core_link::plan_uses_native_views(&plan),
+        local || native_views,
         account || req.keeps_secrets,
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
@@ -439,10 +451,17 @@ pub(crate) fn classify_and_compile(
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     let app_code = ["app.ts", "app.ibc"]
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
+    let needs_link = local
+        || links_writer
+        || needs_entitlements
+        || custom_scheme
+        || app_code
+            && reasons
+                .iter()
+                .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -458,8 +477,12 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if manifest.runs_at_launch() {
+        let launch = manifest.runs_at_launch();
+        if launch && !local {
             standalone("app_launch_unsupported", "app.launch support");
+        }
+        if manifest.maps_spotlight() {
+            standalone("spotlight_unsupported", "app.spotlight support");
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
@@ -476,6 +499,9 @@ pub(crate) fn classify_and_compile(
             );
             contract_reason(&mut reasons, kind, detail);
         };
+        if launch && local && !host.module_launch {
+            unsupported("app_launch_unsupported", "app.launch");
+        }
         use exact_plan::EventKind::Scrollend;
         use exact_schema::{safe_area, PropId};
         if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
@@ -602,7 +628,7 @@ pub fn check_protocols(
 }
 
 /// Listing a local package only makes it available. Ignore the modules directory
-/// only when the plan selects no packages and the manifest accounts for every entry.
+/// when no package is selected and every entry is declared or belongs to another host.
 /// `elsewhere` names the packages that only other targets use.
 pub fn unused_local_packages(
     root: &Path,
@@ -614,9 +640,10 @@ pub fn unused_local_packages(
         return false;
     }
     use serde_json::Value;
-    let ids: Option<Vec<_>> = match &manifest.json["packages"] {
-        Value::Array(list) => list.iter().map(Value::as_str).collect(),
-        Value::Object(map) => Some(map.keys().map(String::as_str).collect()),
+    let ids: Option<Vec<_>> = match manifest.json.get("packages") {
+        None => Some(Vec::new()),
+        Some(Value::Array(list)) => list.iter().map(Value::as_str).collect(),
+        Some(Value::Object(map)) => Some(map.keys().map(String::as_str).collect()),
         _ => None,
     };
     let Some(ids) = ids else { return false };
@@ -630,8 +657,8 @@ pub fn unused_local_packages(
         }
         declared.insert(name);
     }
-    if declared.is_empty() {
-        return matches!(root.join("modules").try_exists(), Ok(false));
+    if declared.is_empty() && matches!(root.join("modules").try_exists(), Ok(false)) {
+        return true;
     }
     let Ok(entries) = sorted_entries(&root.join("modules")) else {
         return false;
@@ -641,9 +668,12 @@ pub fn unused_local_packages(
             return false;
         };
         let name = entry.file_name();
+        if kind.is_dir() && matches!(name.to_str(), Some("android" | "linux" | "windows" | "web")) {
+            return true;
+        }
         // The interface above has checked where a link leads.
         (entry.path().is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
-            || (kind.is_file() && name == "Package.resolved")
+            || (!declared.is_empty() && kind.is_file() && name == "Package.resolved")
     })
 }
 
@@ -666,9 +696,12 @@ fn classify_manifest(
     template: &HostTemplate,
     unused_local_packages: bool,
     stock_copy: bool,
+    native_views: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
     use ManifestImpact::*;
+    let no_ios_hatches =
+        contract::native::hatches_on(manifest, "ios").is_ok_and(|words| words.is_empty());
     for (key, value) in manifest_entries(&manifest.json) {
         match manifest_impact::top_level(key) {
             None => unknown_key(reasons, "", key),
@@ -707,6 +740,12 @@ fn classify_manifest(
                 }
                 _ => {}
             },
+            Some(NativeBinary) if key == "hatches" && no_ios_hatches => {}
+            Some(NativeBinary)
+                if key == "data"
+                    && no_ios_hatches
+                    && !native_views
+                    && contract::native::data_words(manifest).is_ok() => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
             Some(NativeBinary)
                 if stock_copy
@@ -770,7 +809,7 @@ fn classify_native_key(
             "world_unlinked",
             format!("build a standalone app on macOS to link the Rust crates in `{key}`"),
         ),
-        "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
+        "grants" | "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
         | "data" | "background_tasks"
             // Only the web reads `app-sources`. Every other module is an element's tag.
             if list.is_some_and(|l| l.iter().all(|v| key == "modules" && v == "app-sources")) =>
@@ -951,6 +990,12 @@ pub fn touch_action_refusal(
     Some((id, message))
 }
 
+pub fn url_results(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| {
+        name == "canOpenURL" || name == "openURL" && n == 2
+    })
+}
+
 fn classify_plan(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -966,6 +1011,13 @@ fn classify_plan(
             reasons,
             "scroll_features_unlinked",
             "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
+        );
+    }
+    if !template.url_results && url_results(plan) {
+        contract_reason(
+            reasons,
+            "url_results_unlinked",
+            "For canOpenURL or openURL(url, id), update the iOS host pack or build the app from source.",
         );
     }
     if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
@@ -991,8 +1043,12 @@ fn classify_plan(
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("list_pins_unlinked", unlinked_list_pins(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
-        ("split_reader_unlinked", unlinked_split_reader(plan)),
+        (
+            "split_reader_unlinked",
+            unlinked_split_reader(plan).filter(|_| !template.split_presenter),
+        ),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
@@ -1064,10 +1120,20 @@ fn classify_plan(
             None,
         );
     }
+    if crate::kinds::date_button(plan) {
+        contract_reason(
+            reasons,
+            "date_metrics_required",
+            "Build from source to measure the localized date button before layout.",
+        );
+    }
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
     for h in &plan.hatches {
+        if h.platforms & Plan::hatch_platform_bit("ios") == 0 {
+            continue;
+        }
         contract_reason(
             reasons,
             "native_hatch",

@@ -896,6 +896,10 @@ fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
             &["color:system-red"],
         ),
         (
+            r#"circle r=4 fill=(r > 5 ? "-exact-system-red" : "blue")"#,
+            &["color:system-red"],
+        ),
+        (
             "circle r=4 stroke=\"red\" stroke-dasharray=4 pathLength=9",
             &[],
         ),
@@ -979,6 +983,25 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
     let signed = fixture.signed(1, &update);
     let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
     staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn an_ios_update_keeps_the_placed_sheet_at_its_installed_route_number() {
+    let source = ROUTES
+        .replace(" split Home width=240 minWidth=600", "")
+        .replace(
+            r#"detents="medium,large" sizing="form" width=420 undimmed="medium""#,
+            r#"-exact-sheet-placement="leading""#,
+        );
+    let installed = ios_needs(&contract::compile(&source).unwrap());
+    let above = source.replace("    draft", "    info \"/info\"\n    draft")
+        + "component Info:\n  view:\n    text \"Info\"\n";
+    let after = contract::compile(&above).unwrap();
+    let refused = stage(&installed, &after, ios_needs(&after));
+    assert!(
+        refused.contains("route settings, which only a new binary can change"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -1081,7 +1104,7 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
         }
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let path = bundle.path();
-        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest);
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest, false);
         let recorded: exact_delivery::DeliveryBootstrap =
             serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
         let mut names = recorded.linked_capabilities;
@@ -1195,8 +1218,15 @@ component Status
         fs::write(app.path().join(table), r#"["app:/data"]"#).unwrap();
     }
     let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
-    let bytes =
-        record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
+    let bytes = record_ios_needs(
+        app.path(),
+        Some(bootstrap),
+        &plan,
+        app.path(),
+        &manifest,
+        false,
+    )
+    .unwrap();
     let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
     let names = list.linked_capabilities.iter().filter_map(|name| {
         let (name, _digest) = name.split_once('#')?;
@@ -1325,6 +1355,7 @@ fn an_ios_picture_update_needs_no_installed_drag_grants() {
                 &next,
                 bundle.path(),
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap();
         }
@@ -1400,6 +1431,7 @@ fn check_read_update(mac: bool, share: bool) {
                 &plan,
                 root,
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap()
             .unwrap()
@@ -1431,3 +1463,6 @@ fn check_read_update(mac: bool, share: bool) {
         .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
         .unwrap();
 }
+
+#[path = "delivery_link_tests.rs"]
+mod links;

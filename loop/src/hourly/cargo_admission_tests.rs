@@ -150,6 +150,16 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-scene-admission"],
+            r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
+            0,
+        ),
+        (
+            &["apple-tool-scene-admission"],
+            "cargo rustc --help --target-dir target/skelios/rust-admission",
+            125,
+        ),
+        (
             &[
                 "apple-tool-app-worker", "apple-tool-control-probes", "apple-tool-alerts-ignored",
                 "apple-sheet-dismissal-focus-defect", "apple-tool-duo-navigation",
@@ -904,6 +914,18 @@ fn row_guard(repo: &Repo, row: &str, inherited: Option<&Path>) -> Guard {
 // publish the wrapper snapshot there; a private row keeps it in its own target.
 #[test]
 fn an_inherited_target_directory_holds_shared_device_snapshots() {
+    // A guard drops the target directory it inherits from a private row, such as the one that
+    // runs this test in an hourly round.
+    if std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").is_some() {
+        let name = "an_inherited_target_directory_holds_shared_device_snapshots";
+        let output = crate::test_environment::command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("hourly::regressions_tests::cargo_admission::{name}")])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && log.contains("ok. 1 passed"), "{log}");
+        return;
+    }
     let repo = Repo::new();
     let external = tempfile::tempdir().unwrap();
     let external = external.path().canonicalize().unwrap();
@@ -1339,6 +1361,15 @@ fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
         failures.push("release config redirected build output outside the row".into());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn scene_admission_builds_the_session_archive_in_its_private_target() {
+    builds_its_archive_with_the_device_recipe(
+        "apple-tool-scene-admission",
+        "build:apple-session",
+        "session",
+    );
 }
 
 // The sign-in row builds the auth unit's archive as `delivery::build_archive` does: the device

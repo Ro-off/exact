@@ -101,6 +101,10 @@ pub(in crate::desktop) struct Jump {
 
 impl Action {
     pub(super) fn activates(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if matches!(self, Action::Check(..)) {
+            return true;
+        }
         #[cfg(feature = "context-menus")]
         if matches!(self, Action::Context(..)) {
             return true;
@@ -121,7 +125,10 @@ impl Action {
     /// Whether the person pressed something whose action can use the clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
-        if matches!(self, Action::Link(..) | Action::Choose(..)) {
+        if matches!(
+            self,
+            Action::Link(..) | Action::Choose(..) | Action::Check(..)
+        ) {
             return true;
         }
         #[cfg(feature = "tray")]
@@ -177,6 +184,12 @@ pub(in crate::desktop) enum Action {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
+    Key(
+        u64,
+        Option<(u32, u32)>,
+        keydown::Stroke,
+        futures_channel::oneshot::Sender<bool>,
+    ),
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
@@ -207,14 +220,21 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Choose(Target, u64, Box<exact_core_engine::forms::Choice>),
     #[cfg(feature = "commands")]
+    Check(Target, Option<exact_engine_api::MouseRelease>),
+    #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
     Contact(Target, Box<exact_engine_api::Contact>),
+    #[cfg(feature = "commands")]
+    Select(Target, Box<exact_engine_api::TextSelection>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]
     Selected(u32, String),
+    /// The formats at the selection of a Markdown field.
+    #[cfg(feature = "commands")]
+    Formats(Target, Box<exact_engine_api::MarkdownSelection>),
     /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
     Status(u64, u32, u32),
@@ -224,6 +244,8 @@ pub(in crate::desktop) enum Action {
     Submit(Target, u64),
     Hover(Target, Option<[f32; 4]>),
     Intersect(Target, exact_core_engine::Intersection),
+    /// An element with a `resize` action has another size.
+    Resize(Target),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.
@@ -236,6 +258,7 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    RequestClose,
     End,
 }
 

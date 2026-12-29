@@ -287,6 +287,39 @@ component App:
 
 #[cfg(exact_host_appkit)] // The portable host admits no `toggle`.
 #[test]
+fn scrolling_popover_receives_its_close_toggle() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    let mut host = presented(
+        r#"component App:
+  state label = "open"
+  action changed(e: ToggleEvent):
+    label = e.newState
+  view:
+    column:
+      text label testId="label"
+      scroll height=100 popover="auto" id="panel" testId="panel" toggle=changed:
+        text "Options"
+"#,
+    );
+    let panel = host.node("panel");
+    let generation = host.scene.item(panel).unwrap().node.generation;
+    let event = Event::Native {
+        target: Target::new(host.scene.header.revision, panel, generation),
+        kind: NativeEvent::Toggle,
+        value: "open,closed".into(),
+        request: 0,
+    };
+    assert_eq!(host.engine.post(event), Verdict::Queued);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    host.apply(&Op::Present);
+    let id = host.node("label");
+    let label = host.scene.row::<exact_scene::Text>(id);
+    assert_eq!(label.unwrap().1, "closed");
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn a_header_search_reports_its_state_and_closes_by_id() {
     use exact_engine_api::{DialogAction, DialogCommands, Engine, Event, Verdict};
     use exact_scene::{NativeEvent, Target};
@@ -464,6 +497,7 @@ fn a_press_guard_is_complete_when_bars_are_built() {
         let nav = projection.nav.as_mut().unwrap();
         let deferred = nav
             .publish(
+                engine.session.as_ref().unwrap().core(),
                 &engine.session.as_ref().unwrap().reader(),
                 &engine.view.numbers,
                 sides,
@@ -529,19 +563,154 @@ component App:
         column navigationKey=`${e.id}`:
           header:
             h2 "Review"
-            button "12 of 40" testId="count" press=play -exact-bar-axis="horizontal-only"
+            button "12 of 40" testId="count" press=play toolbarPlacement="pinned-trailing" -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
+            button "Archive" testId="archive" disabled=true toolbarPlacement="overflow" press=play
           row role="toolbar" toolbarPlacement="bottom":
-            button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
+            button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
     );
+    let archive = host.node("archive");
+    let flags = host.scene.row::<ChromeItem>(archive).unwrap().0.flags;
+    assert_eq!((flags >> 23 & 3, flags & 2), (2, 2));
     let count = host.node("count");
+    assert_eq!(
+        host.scene.row::<ChromeItem>(count).unwrap().0.flags >> 23 & 3,
+        1
+    );
     let play = host.node("play");
     for expected in [2, 0, 2] {
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
         assert_eq!((axis(count), axis(play)), (1, expected));
+        let priority = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 21) & 3;
+        assert_eq!((priority(count), priority(play)), (expected, 1));
         assert!(host.apply(&Op::Press("play")).contains("Accepted"));
         host.apply(&Op::Present);
     }
+}
+
+#[test]
+fn search_tokens_report_ids_in_option_order_without_editing_the_query() {
+    use exact_scene::{state, Authored, FormControl, Text};
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+type Token = { id: string, label: string, active: bool }
+component App:
+  state tokens = [Token(id="a", label="Study", active=true), Token(id="b", label="Study", active=true), Token(id="語", label="Tag", active=false)]
+  state query = "海辺"
+  state result = ""
+  action edit(value: string):
+    query = value
+  action filters(ids: string[]):
+    tokens = tokens.map(t => t with { active: ids.includes(t.id) })
+    result = ids.join(",")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" value=query input=edit aria-label="Search" testId="q"
+            select multiple change=filters aria-controls="q" toolbarPlacement="search" testId="tokens":
+              for t in tokens key=t.id:
+                option t.label value=t.id selected=t.active
+          text result testId="ids"
+"#,
+    );
+    let tokens = host.node("tokens");
+    let query = host.node("q");
+    let ids = host.node("ids");
+    assert_ne!(
+        host.scene.row::<ChromeItem>(tokens).unwrap().0.flags & 1024,
+        0
+    );
+    assert_eq!(host.scene.row::<FormControl>(tokens).unwrap().0.flags, 288);
+    let children = &host.scene.item(tokens).unwrap().children;
+    for (&child, (id, title)) in
+        children
+            .iter()
+            .zip([("a", "Study"), ("b", "Study"), ("語", "Tag")])
+    {
+        let value = &host.scene.row::<exact_scene::Label>(child).unwrap().1;
+        assert_eq!(value.split('\0').next(), Some(id));
+        assert_eq!(host.scene.row::<Text>(child).unwrap().1, title);
+    }
+    for stale in ["b", "b\0a\0", "absent\0", "a\0a\0"] {
+        assert_eq!(
+            host.apply(&Op::Type("tokens", stale.into())),
+            "(Queued, Dropped)"
+        );
+    }
+    for (wire, expected, flags) in [
+        ("b\0", "b", [false, true, false]),
+        ("a\0b\0語\0", "a,b,語", [true; 3]),
+        ("", "", [false; 3]),
+    ] {
+        assert_eq!(
+            host.apply(&Op::Type("tokens", wire.into())),
+            "(Queued, Accepted)"
+        );
+        host.apply(&Op::Present);
+        assert_eq!(host.scene.row::<Text>(query).unwrap().1, "海辺");
+        assert_eq!(
+            host.scene.row::<Text>(ids).map_or("", |r| r.1.as_str()),
+            expected
+        );
+        let children = &host.scene.item(tokens).unwrap().children;
+        assert!(children
+            .iter()
+            .map(|id| host
+                .scene
+                .row::<Authored>(*id)
+                .is_some_and(|r| r.0.state & state::CHECKED != 0))
+            .eq(flags));
+    }
+}
+
+#[test]
+fn search_tokens_allow_one_empty_id_and_refuse_ambiguous_values() {
+    let source = r#"component App:
+  state other = ""
+  state result = ""
+  action edit(value: string):
+    other = value
+  action filters(ids: string[]):
+    result = ids.join(",")
+  view:
+    column:
+      input id="q" type="search" value=other input=edit aria-label="Search" testId="q"
+      select multiple change=filters aria-controls="q" toolbarPlacement="search" testId="tokens":
+        option "Study" value="a" selected=true
+        option "Study" value=other selected=false
+      text result testId="result"
+"#;
+    let mut host = presented(source);
+    let tokens = host.node("tokens");
+    assert_eq!(
+        host.apply(&Op::Type("tokens", "a\0\0".into())),
+        "(Queued, Accepted)"
+    );
+    host.apply(&Op::Present);
+    let result = host.node("result");
+    assert_eq!(host.scene.row::<exact_scene::Text>(result).unwrap().1, "a,");
+    assert!(
+        host.scene
+            .row::<exact_scene::Authored>(tokens)
+            .is_some_and(|r| r.0.state & exact_scene::state::HIDDEN != 0),
+        "exposed inline picker"
+    );
+    let results = ["a", "b\0c"].map(|invalid| {
+        let mut host = presented(source);
+        let edit = host.apply(&Op::Type("q", invalid.into()));
+        let next = host.apply(&Op::Take);
+        format!("{edit} {next}")
+    });
+    assert!(
+        results
+            .iter()
+            .all(|r| r.contains("distinct") && r.contains("NUL")),
+        "{results:?}"
+    );
 }
 
 #[test]
@@ -641,5 +810,58 @@ component App:
             host.apply(&Op::Present);
             assert_eq!(title(&mut host), expected, "{press}");
         }
+    }
+}
+
+#[test]
+fn named_bar_actions_keep_their_group_and_disabled_state() {
+    use exact_scene::{state, Authored, Label};
+    for compact in [false, true] {
+        let source = r#"routes nav:
+  home "/"
+component App:
+  state size = 12
+  action reset:
+    size = 16
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Reader"
+            row role="group" aria-label="Text size" testId="group" PLACEMENT:
+              button "Smaller" testId="small" disabled=(size <= 12) press=reset
+              button "Reset" testId="reset" press=reset
+              button "Larger" testId="large" press=reset
+"#
+        .replace(
+            "PLACEMENT",
+            if compact {
+                r#"toolbarPlacement="menu""#
+            } else {
+                ""
+            },
+        );
+        let mut host = presented(&source);
+        let group = host.node("group");
+        let bits = host.scene.row::<Authored>(group).unwrap().0.state;
+        assert_ne!(bits & state::HORIZONTALGROUP, 0);
+        assert_eq!(bits & state::COMPACTGROUP != 0, compact);
+        assert_eq!(
+            host.scene.row::<Label>(group).unwrap().1.as_str(),
+            "Text size"
+        );
+        for id in ["small", "reset", "large"] {
+            let node = host.node(id);
+            assert_eq!(host.scene.parent(node), Some(group));
+            assert_eq!(
+                host.scene.row::<ChromeItem>(node).unwrap().0.flags & 2 != 0,
+                id == "small"
+            );
+        }
+        assert!(host.apply(&Op::Press("reset")).contains("Accepted"));
+        host.apply(&Op::Present);
+        let small = host.node("small");
+        assert_eq!(host.scene.row::<ChromeItem>(small).unwrap().0.flags & 2, 0);
     }
 }

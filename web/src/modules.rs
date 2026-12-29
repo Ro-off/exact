@@ -1,6 +1,7 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod rust;
 mod split;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
@@ -9,7 +10,7 @@ use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
-    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_TEXT, WRITE_URL,
+    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
@@ -91,14 +92,15 @@ pub(crate) struct Modules {
     press_free: BTreeSet<(String, String)>,
     /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
-    /// A `local/*` provider can start a worker of `modules/web`.
-    pub(crate) local_workers: bool,
+    pub(crate) workers: crate::chunk_api::Workers,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
     pub(crate) shares_files: bool,
+    /// Whether `showFile` runs.
+    pub(crate) shows_file: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     file_paste: bool,
@@ -366,7 +368,8 @@ impl Modules {
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "markup", html || link);
                         let source = select_template(&source, "html", html);
-                        select_template(&source, "link", link).into_bytes()
+                        let source = select_template(&source, "link", link);
+                        select_template(&source, "image", calls(WRITE_IMAGE)).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -419,12 +422,14 @@ impl Modules {
             });
 
         let shares_files = trusted && crate::outbound::shares_files(plan);
+        let shows_file = trusted && crate::outbound::shows_file(plan);
         let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
         let mut account_named = false;
         let needs_app = if account {
             shares_files
+                || shows_file
                 || saves_file
                 || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
@@ -454,12 +459,12 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || shares_files || saves_file || !names.is_empty() {
+            if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
                     (saves_file, "saveFile"),
-                    (shares_files, "shareFiles"),
+                    (shares_files || shows_file, "shareFiles"),
                 ]
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
@@ -488,6 +493,7 @@ impl Modules {
         }
 
         // A provider can address the files published above, so its own digest covers theirs.
+        let mut in_rust = Vec::new();
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
@@ -495,7 +501,14 @@ impl Modules {
             modules
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
-            modules.local_workers |= bundle.workers;
+            modules.workers.own |= bundle.workers;
+            if bundle.runs_wasm {
+                modules.workers.verified = true;
+                in_rust.push(format!(
+                    "exact-pkg/local/{}/",
+                    exact_module_schema::local::slug(pkg)?
+                ));
+            }
             if !bundle.split.is_empty() {
                 modules.split.insert(ext.to_owned(), bundle.split);
             }
@@ -588,12 +601,20 @@ impl Modules {
 
         // The packages of the SDK run under the policy. Without an entry of the app's own, its
         // files are the workers of a provider, which the page's policy does not govern.
-        let workers = modules.local_workers;
+        let workers = modules.workers;
         let beyond_policy = assets.iter().any(|(path, js)| {
             let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
-            page && beyond_policy(path, js, workers)
+            let verified = in_rust.iter().any(|folder| path.starts_with(folder));
+            page && beyond_policy(
+                path,
+                js,
+                crate::chunk_api::Workers {
+                    verified,
+                    ..workers
+                },
+            )
         });
         Ok(Self {
             host,
@@ -603,6 +624,7 @@ impl Modules {
             file_picker: file_picker && app_sources,
             file_input,
             shares_files: shares_files && app_sources,
+            shows_file: shows_file && app_sources,
             file_drop,
             file_paste,
             loaders,
@@ -1090,6 +1112,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         let urls = &mut configs.entry(extension.clone()).or_default()["images"];
         urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
     }
+    if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
+        let urls = plan.facts.asset_urls.iter();
+        let urls: Value = urls
+            .filter(|(name, _)| crate::assets::picture(name).is_some())
+            .map(|(name, url)| (name.clone(), format!("/{url}")))
+            .collect();
+        configs.entry("clipboard".into()).or_default()["images"] = urls;
+    }
     let configs = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
     );
@@ -1117,9 +1147,9 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
+        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>console.error('exact: '+op+' did nothing.',e));}"
+        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     };
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
@@ -1238,6 +1268,12 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     }
 }
 
+/// Whether the app copies pictures by their address.
+pub(crate) fn copies_pictures(plan: &Plan) -> bool {
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == WRITE_IMAGE)
+}
+
 /// The page's name for the module of an operation.
 pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a str {
     page_name(plan.str(row.extension), plan.str(row.package))
@@ -1246,9 +1282,9 @@ pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
 /// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
 /// whole.
-fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+fn beyond_policy(path: &str, js: &[u8], workers: crate::chunk_api::Workers) -> bool {
     const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
-    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
+    const NAMES: [&str; 3] = ["importScripts", "eval", "Function"];
     let text = String::from_utf8_lossy(js);
     // An element name and a scheme can have capitals.
     let lower = text.to_ascii_lowercase();
@@ -1264,9 +1300,16 @@ fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
             .iter()
             .any(|import| before.trim_end().ends_with(import))
     };
-    path.ends_with(".wasm")
+    if path.ends_with(".wasm") {
+        return !workers.verified;
+    }
+    // The policy admits WebAssembly for a module in Rust.
+    !workers.verified && word(&text, "WebAssembly")
         || NAMES.iter().any(|name| word(&text, name))
-        || !workers && WORKERS.iter().any(|name| word(&text, name))
+        || !workers.own
+            && WORKERS
+                .iter()
+                .any(|&name| word(&text, name) && !(workers.verified && name == "Worker"))
         || script.iter().any(|tag| lower.contains(tag))
         || lower.match_indices("//").any(remote)
 }

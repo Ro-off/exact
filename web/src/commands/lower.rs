@@ -90,7 +90,13 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        ("canOpenURL" | "openURL", _) => {
+            return Err(format!(
+                "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."
+            ))
+        }
         ("share", args) => return crate::outbound::share(plan, args),
+        ("showFile", [path, title]) => return crate::outbound::show_file(plan, path, title),
         ("copyText", [text]) if plan.facts.modules.copies => {
             if crate::admission::auth::declared(plan) {
                 return Ok(format!(
@@ -118,6 +124,9 @@ pub(crate) fn lower(
         }
         ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
             return Ok(";".into());
+        }
+        ("showPopover" | "togglePopover", [_, _, _]) => {
+            return Err(format!("The web does not support sourceRect on {name}. Use source= alone or open the popover with popovertarget."));
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
@@ -203,6 +212,7 @@ pub(crate) fn lower(
         ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
+        ("removeAllRanges", []) => return Ok("browserCommands.push([clearSelection]);".into()),
         ("focus" | "selectText", _) => {
             return Err(format!("browser Command {name} needs one element id"))
         }

@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor private func barPopoverSource(_ item: some UIBarButtonItem)
+  -> UIPopoverPresentationControllerSourceItem
+{ item }
+
 // UIKit owns the live presentation. The scene owns its words, actions and invoker targets.
 enum AlertClose {
   case immediate, afterPostedTurn
@@ -16,6 +20,11 @@ typealias AlertDelivery = (NativeTarget, @escaping (AlertClose) -> Void) -> Bool
   var current = held
   current.target.revision = scene.header.revision
   return current
+}
+
+// A host without the rectangle reader keeps the original command stride.
+private enum DialogRect {
+  init?(_ pointer: UnsafePointer<Double>?) { return nil }
 }
 
 final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
@@ -105,7 +114,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
     endPanel(id)
-    actionSheetOpeners[id] = nil
+    let opener = actionSheetOpeners.removeValue(forKey: id)
+    if !retiring { restoreBarFocus(opener, item.seq) }
     dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
@@ -182,13 +192,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         var checks = 0
         if witness != nil { stackReports = [] }
       #endif
-      typealias Command = (UInt32, UInt32, UInt32, UInt32, UInt32)
+      typealias Command = (UInt32, UInt32, UInt32, UInt32, UInt32, DialogRect?)
       var commands: [Command] = []
       let accepted = withUnsafeMutablePointer(to: &commands) { buffer in
         takeDialogCommands(session, &ack, buffer) {
-          context, node, code, generation, source, mount in
+          context, node, code, generation, source, mount, rect in
           context!.assumingMemoryBound(to: [Command].self).pointee.append(
-            (node, code, generation, source, mount))
+            (node, code, generation, source, mount, DialogRect(rect)))
         }
       }
       guard accepted else { return false }
@@ -204,7 +214,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       #endif
       reconcilePresented()
       publishRetiredStack()
-      for (node, code, generation, source, mount) in commands {
+      for (node, code, generation, source, mount, rect) in commands {
         #if DEVELOPMENT
           checks += 1
         #endif
@@ -221,6 +231,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           else { continue }
         }
         if code == 1 || code == 4 || code == 6 && pendingShows[node] == nil && !stands(node) {
+          if let rect {
+            if let target = host?.snapshot?.nativeTarget(source)?.target {
+              show(node, fromRect: rectOpener(target, rect))
+            }
+            continue
+          }
           if stands(node) { continue }
           if code == 1 && !beforeModal(node) { return true }
           show(node, invoker: source == 0 ? nil : source, invokerGen: mount, modal: code == 1)
@@ -520,6 +536,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   static func attachPopover(
     _ popover: UIPopoverPresentationController, to anchor: UIView, in container: UIView
   ) -> Bool {
+    if attachSourceRect(popover, anchor, container) { return true }
     if attachNamedBox(popover, in: container) { return true }
     guard let (rect, whole) = visibleRect(anchor.bounds, of: anchor, in: container) else {
       return false
@@ -566,6 +583,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     container: UIView
   ) {
     guard let popover = controller.popoverPresentationController else { return }
+    if let item = opener?.barItem(in: host) {
+      popover.sourceItem = barPopoverSource(item)
+      return
+    }
     if let anchor = popoverAnchor(self, controller, opener, container) ?? opener?.view(in: host),
       Self.attachPopover(popover, to: anchor, in: container)
     {
@@ -780,9 +801,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func show(
     _ id: UInt32, invoker: UInt32? = nil, invokerGen: UInt32? = nil, animated: Bool? = nil,
-    fromQueue: Bool = false, modal: Bool = false
+    fromQueue: Bool = false, modal: Bool = false, fromRect: SheetOpener? = nil
   ) {
     reconcilePresented()
+    if let fromRect, stands(id), let host {
+      _ = pointAtRect(controllers[id], fromRect, in: host)
+      return
+    }
     let asSheet = fromQueue ? pendingShows[id]?.modal == true : modal
     let panel = !stands(id) && declaredDialog(id)?.kind == 3
     let existing = controllers[id]
@@ -801,6 +826,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       return publishRetiredStack()
     }
     let opener: SheetOpener? = {
+      if let fromRect { return fromRect }
       if fromQueue { return pendingShows[id]?.opener }
       if replacing.contains(id) { return actionSheetOpeners[id] }
       guard let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
@@ -861,7 +887,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         configure(panel, dialog, resized: dialog.kind == 3)
       }
     }
-    if dialog?.kind == 2 || controller.modalPresentationStyle == .popover {
+    guard pointAtRect(controller, opener, in: host) else { return removePendingShow(id) }
+    if !hasSourceRect(controller)
+      && (dialog?.kind == 2 || controller.modalPresentationStyle == .popover)
+    {
       configurePopoverAnchor(
         for: controller, opener: opener, in: host,
         container: owner.viewIfLoaded ?? host)
@@ -920,6 +949,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     } else {
       stopFollowingAnchor(controller)
       queueShow()
+    }
+  }
+  private func restoreBarFocus(_ opener: SheetOpener?, _ seq: UInt64) {
+    guard let opener, let host, opener.barItem(in: host) != nil else { return }
+    // Give a dialog requested by the same action the first chance to take focus.
+    DispatchQueue.main.async { [weak self, weak host] in
+      guard let self, let host, self.host === host, seq == self.nextSeq,
+        self.pendingShows.isEmpty, let item = opener.barItem(in: host)
+      else { return }
+      self.returnFocus(item)
     }
   }
   func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
@@ -1052,7 +1091,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
     let target = presented.removeValue(forKey: id)
-    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
+    let opener = actionSheetOpeners.removeValue(forKey: id)
+    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil) {
+      [weak self] _ in
+      if let target { self?.restoreBarFocus(opener, target.seq) }
+    }
     if let target {
       endPanel(id)
       dialogMenuChanged(self)
@@ -1223,7 +1266,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   ) -> UIModalPresentationStyle {
     let key = ObjectIdentifier(controller.presentedViewController)
     guard let id = controllerIDs[key], let panel = row(id), panel.kind == 3 else { return .none }
-    return panel.has_detents == 0 ? .none : .automatic
+    return panel.has_detents == 0 && !hasSourceRect(controller.presentedViewController)
+      ? .none : .automatic
   }
 
   func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {
@@ -1236,7 +1280,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let vc = presentation.presentedViewController
     guard presentation is UIPopoverPresentationController, !hasActiveDismiss(vc),
       vc.transitionCoordinator?.isInteractive != true,
-      let id = controllerIDs[ObjectIdentifier(vc)], pending?.1 != id, let target = detach(id)
+      let id = controllerIDs[ObjectIdentifier(vc)], actionSheetOpeners[id] == nil,
+      pending?.1 != id, let target = detach(id)
     else { return }
     reportStack()
     retire(target)
@@ -1292,9 +1337,21 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   _: some UIView, _: DialogHost.ContentController, _: UInt32
 ) {}
 
+extension SessionView {
+  @inline(__always) fileprivate func sharingBarItem<T>(_: T, in _: UIWindow) -> (
+    UIViewController, UIBarButtonItem
+  )? { nil }
+}
+
 @MainActor class SheetOpener {
   let mount: ExactSceneTarget
   init(_ mount: ExactSceneTarget) { self.mount = mount }
+  // A projected button has no page view. Resolve its current item after menu dismissal.
+  func barItem(in host: SessionView) -> UIBarButtonItem? {
+    guard let window = host.window, host.snapshot?.node(mount.node)?.generation == mount.generation
+    else { return nil }
+    return host.sharingBarItem(mount.node, in: window)?.1
+  }
   func view(in host: SessionView) -> UIView? {
     guard host.snapshot?.node(mount.node)?.generation == mount.generation else { return nil }
     guard let view = host.views[mount.node], view.window != nil else { return nil }
@@ -1302,7 +1359,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   }
   func dismissing(_: UIView) {}
   func restore(_ dialogs: DialogHost, superseded: Bool = false) {
-    dialogs.returnFocus(dialogs.host.flatMap(view))
+    dialogs.returnFocus(dialogs.host.flatMap(barItem) ?? dialogs.host.flatMap(view))
   }
 }
 
@@ -1329,6 +1386,17 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 ) -> UIView? { nil }
 @MainActor @inline(__always) private func attachNamedBox(
   _: some UIPopoverPresentationController, in _: UIView
+) -> Bool { false }
+
+@MainActor @inline(__always) private func rectOpener(_ target: ExactSceneTarget, _: some Any)
+  -> SheetOpener
+{ SheetOpener(target) }
+@MainActor @inline(__always) private func hasSourceRect(_: some UIViewController) -> Bool { false }
+@MainActor @inline(__always) private func pointAtRect(
+  _: UIViewController?, _: SheetOpener?, in _: some UIView
+) -> Bool { true }
+@MainActor @inline(__always) private func attachSourceRect(
+  _: some UIPopoverPresentationController, _: UIView, _: UIView
 ) -> Bool { false }
 
 @MainActor private func interruptPointer(_: some AnyObject) {}

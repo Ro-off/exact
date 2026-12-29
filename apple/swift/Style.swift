@@ -17,9 +17,9 @@ extension CALayer {
   /// Resizes a layer that fills `face` on the clocks that resize the face. Core Animation moves
   /// a sublayer with its parent but does not resize it.
   func followSize(of face: CALayer) {
-    for (size, place, origin) in [
-      ("bounds.size.width", "position.x", position.x - bounds.width / 2),
-      ("bounds.size.height", "position.y", position.y - bounds.height / 2),
+    for (size, place, length, anchor) in [
+      ("bounds.size.width", "position.x", bounds.width, anchorPoint.x),
+      ("bounds.size.height", "position.y", bounds.height, anchorPoint.y),
     ] {
       let names = ["exact." + size, "exact." + place]
       guard let track = face.animation(forKey: names[0]) as? CABasicAnimation,
@@ -29,12 +29,18 @@ extension CALayer {
         for name in names { removeAnimation(forKey: name) }
         continue
       }
-      (move.keyPath, move.fromValue, move.toValue) = (place, origin + from / 2, origin + to / 2)
+      // A scroll can move the visible origin between frames. Add only the part
+      // of the position that changes with the animated size.
+      let start = (from - length) * anchor
+      let end = (to - length) * anchor
       if let running = animation(forKey: names[1]) as? CABasicAnimation,
-        running.beginTime == move.beginTime, running.toValue as? CGFloat == origin + to / 2
+        running.beginTime == move.beginTime, running.fromValue as? CGFloat == start,
+        running.toValue as? CGFloat == end
       {
         continue
       }
+      move.isAdditive = true
+      (move.keyPath, move.fromValue, move.toValue) = (place, start, end)
       add(track, forKey: names[0])
       add(move, forKey: names[1])
     }
@@ -124,7 +130,7 @@ final class SceneScroll: SceneScrollBase {
     while let id = pending.popLast() {
       content.formUnion(outerShadowLayers(host, id))
       if let backing = host.layers[id], !groupedPaint(host, id) { content.insert(backing) }
-      if let view = host.views[id] {
+      if let view = host.views[id] ?? rasterRow(host, id).view {
         content.insert(view.layer)
       } else {
         pending += snapshot.children(id)
@@ -361,7 +367,8 @@ extension SessionView {
   #endif
   func packedColour(_ light: UInt32, _ dark: UInt32, in traits: UITraitCollection? = nil) -> UIColor
   {
-    rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
+    let (light, dark) = systemPair(self, light, dark)
+    return rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
   }
   func dynamicColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
     let k = (UInt64(light) << 32) | UInt64(dark)
@@ -566,17 +573,38 @@ extension SessionView {
     }
     let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
+    let continuous =
+      rounded && cornerCurveHook(self, id) == .continuous
+      ? boundsClip(CGRect(origin: .zero, size: rect.size), inner, rect.size) : nil
+    // Keep the path in view coordinates for hit tests and clip-path intersections.
     mask.frame = bounds
     mask.path =
-      inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0) }
+      inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0, inset: true) }
       ?? CGPath(rect: rect, transform: nil)
+    // A continuous face replaces the path fill. Other sublayers belong to glass presses.
+    let previousFace = mask.fillColor == nil ? mask.sublayers?.first : nil
+    if let continuous, continuous.radius > 0 {
+      let face = previousFace ?? CALayer()
+      suppressLayerActions(face)
+      face.frame = rect
+      face.backgroundColor = UIColor.black.cgColor
+      face.cornerCurve = .continuous
+      face.cornerRadius = continuous.radius
+      face.maskedCorners = continuous.corners
+      mask.fillColor = nil
+      if face.superlayer == nil { mask.insertSublayer(face, at: 0) }
+    } else {
+      previousFace?.removeFromSuperlayer()
+      mask.fillColor = UIColor.black.cgColor
+    }
     if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
     if layer.mask !== mask { layer.mask = mask }
     scroll?.hasClipMask = true
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
-    return dynamicColor(ink.light, ink.dark)
+    let pair = systemPair(self, ink.light, ink.dark)
+    return dynamicColor(pair.0, pair.1)
   }
   // UIKit samples the front content at zero for its scroll edges. Positive
   // depths cover the edge, and moving the entire stack below zero changes
@@ -598,7 +626,9 @@ extension SessionView {
     }
     for id in paintOrderNodes {
       var at = snapshot.parent(id)
-      while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(UInt32(at)) }
+      while at >= 0 && views[UInt32(at)] == nil && !rasterRow(self, UInt32(at)).boundary {
+        at = snapshot.parent(UInt32(at))
+      }
       if let changed, !changed.contains(at) { continue }
       stacked.insert(at >= 0 ? at : -1)
       if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll {
@@ -700,7 +730,7 @@ extension SessionView {
         if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
-      shapeCorners(id)
+      shapePaintCorners(id)
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
@@ -714,6 +744,9 @@ extension SessionView {
         if UniformPages.draws(view) { p.removeInk() }
       }
     #endif
+    if sheetMaterial(self, id) {
+      (p.background_light, p.background_dark) = (0, 0)
+    }
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
@@ -773,13 +806,23 @@ extension SessionView {
       }
     }
     paint(p, n.frame.size, on: layer, fill: fill, separator: separator, in: traits)
-    shapeCorners(id)
+    shapePaintCorners(id)
     clipPaintCorners(id, layer)
+  }
+
+  func shapeCorners(_ id: UInt32) {
+    shapePaintCorners(id)
+    guard let view = views[id], boxEdgeContent(view).layer.mask != nil,
+      let _: ExactSceneClipRect = snapshot?.row(id, .cliprect)
+    else { return }
+    prepareLeafClip(self, id)
+    clip(id, view)
+    applyLeafClip(self, id)
   }
 
   /// Sets the curve of the box's rounded layers: its paint, and the view that clips to it.
   /// A layer can come from a pool, and a new one starts with the continuous curve.
-  func shapeCorners(_ id: UInt32) {
+  private func shapePaintCorners(_ id: UInt32) {
     func shape(_ layer: CALayer?) {
       guard let layer, layer.cornerRadius > 0 else { return }
       let curve = cornerCurveHook(self, id)
@@ -828,6 +871,7 @@ extension SessionView {
   func refreshStyles() {
     for id in Set(views.keys).union(layers.keys) { style(id) }
     refreshLinkedStyles(self)
+    refreshChromeBadges(self, nil, nil)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -835,7 +879,9 @@ extension SessionView {
   ) {
     let traits = appearance ?? traitCollection
     let scheme = traits.userInterfaceStyle.rawValue
-    let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
+    let colour: (UInt32, UInt32) -> UIColor = {
+      rgbaColor(traits.userInterfaceStyle == .dark ? $1 : $0)
+    }
     let key = ObjectIdentifier(layer)
     let patterns = borderPatternsHook(self, p)
     let resolved = fill?.resolvedColor(with: traits).cgColor
@@ -912,15 +958,11 @@ extension SessionView {
       let useMask = true
     #endif
     let pt: (CGFloat, CGFloat) -> CGPoint = CGPoint.init
-    func path(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii) -> CGPath {
-      let s = radiusScale(r, w, h)
-      return roundedBoxPath(x, y, w, h, r.map { ($0.0 * s, $0.1 * s) })
-    }
     if useMask {
       let mask = CAShapeLayer()
       suppressLayerActions(mask)
       (mask.frame, mask.contentsScale, mask.path) = (
-        layer.bounds, layer.contentsScale, path(0, 0, w, h, radii)
+        layer.bounds, layer.contentsScale, roundedBoxPath(0, 0, w, h, radii)
       )
       (layer.mask, layer.backgroundColor) = (
         mask, resolved ?? colour(p.background_light, p.background_dark).cgColor
@@ -932,9 +974,11 @@ extension SessionView {
     if useMask {
       ring.addRect(CGRect(origin: .zero, size: size))
     } else {
-      ring.addPath(path(0, 0, w, h, radii))
+      ring.addPath(roundedBoxPath(0, 0, w, h, radii))
     }
-    if w > l + r && h > t + b { ring.addPath(path(l, t, w - l - r, h - t - b, innerRadii)) }
+    if w > l + r && h > t + b {
+      ring.addPath(roundedBoxPath(l, t, w - l - r, h - t - b, innerRadii, inset: true))
+    }
     #if BOX_PAINT
       if native {
         let edge = (old.first?.mask == nil ? old.first as? CAShapeLayer : nil) ?? CAShapeLayer()
@@ -1050,9 +1094,10 @@ func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
   }
 }
 func roundedBoxPath(
-  _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii
+  _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii, inset: Bool = false
 ) -> CGPath {
-  let factor = radiusScale(r, w, h)
+  let fit = radiusScale(r, w, h)
+  let factor = inset ? 1 : fit
   let b = UIBezierPath()
   func corner(_ x: CGFloat, _ y: CGFloat, from start: CGPoint, to end: CGPoint) {
     func offset(_ v: CGPoint, _ scale: CGFloat) -> CGPoint {
@@ -1071,6 +1116,12 @@ func roundedBoxPath(
   corner(x, y1, from: .init(x: r[3].0, y: 0), to: .init(x: 0, y: -r[3].1))
   corner(x, y, from: .init(x: 0, y: r[0].1), to: .init(x: r[0].0, y: 0))
   b.close()
+  // The inset already follows the fitted outer corners. Trim any arc
+  // that reaches across the opposite border without moving its centre.
+  if inset && fit < 1 {
+    return b.cgPath.intersection(
+      CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil))
+  }
   return b.cgPath
 }
 private func clipVideoCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
@@ -1084,6 +1135,7 @@ private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
+private func refreshChromeBadges(_: some UIView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxEdgeFace(_ view: some UIView) -> UIView { view }
@@ -1128,6 +1180,9 @@ private func adjustSidebarPaint(_: some UIView, _: UInt32, _: inout ExactScenePa
 
 private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
+private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
+  (light, dark)
+}
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
@@ -1156,8 +1211,14 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
 @inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}
 
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
+
 @inline(__always) private func paintScrollMargin(
   _: some UIView, _: UInt32, _: SceneScroll?, _: ExactSceneClipRect?, _: CGFloat
 ) -> Bool { false }
 
 @inline(__always) private func inScrollMargin(_: some UIView, _: CGPoint) -> Bool { false }
+
+private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIView?) {
+  (false, nil)
+}

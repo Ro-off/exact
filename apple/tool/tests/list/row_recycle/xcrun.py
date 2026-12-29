@@ -63,6 +63,19 @@ elif links_text.count(open_hook) == 1:
 else:
     sys.exit("Links.swift: expected one attachAcceptanceSuites declaration")
 
+if mode == "kana":
+    slide = "    policy.finish(in: session, shift: shift)"
+    discard = '    if CommandLine.arguments.contains("discard-origin") { return }\n' + slide
+    edit("TransformHost.swift", [(slide, discard)])
+    placement = "if framing { rememberPlacement(self, id, target.layer) }"
+    skip = 'if framing, !CommandLine.arguments.contains("discard-placement") { rememberPlacement(self, id, target.layer) }'
+    edit("ApplierMount.swift", [(placement, skip)])
+    capture = "    let rowMoves = captureRowMoves(self, revision, whole: whole)"
+    refuse = "\n    if kanaRefuses(self) { throw NSError(domain: \"refused by the probe\", code: 1) }"
+    edit("ApplierApply.swift", [(capture, capture + refuse)])
+    args.append(str(fixtures / "Kana.swift"))
+    run_xcrun()
+
 if mode == "pager":
     args.append(str(fixtures / "Pager.swift"))
     anchor = "  var bodyFont: UIFont?"
@@ -79,6 +92,8 @@ if mode == "pager":
     paint = "        let item = layers[id] ?? takePooledLayer() ?? CALayer()"
     edit("ApplierApply.swift", [
         (guard, guard + "\n    probe?.inspect(self, removed, revision)"),
+    ])
+    edit("ApplierMount.swift", [
         (fresh, '        worked("newView", id)\n' + fresh),
         (paint, paint.replace("CALayer()", '{ worked("newLayer", id); return CALayer() }()')),
     ])
@@ -266,9 +281,10 @@ if "ImageView.swift" in original:
             "  func resetRecycledImage() {",
         ),
         (
-            "      assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority, done: finish)",
+            "      assetInterest = loader.loadAsset(\n"
+            "        source, pixels: size, fit: fit, priority: loadPriority, done: finish)",
             "      recycleProbeRequests.append(\"\\(Int(size.width))x\\(Int(size.height))\")\n"
-            "      assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority) { [weak self] result in\n"
+            "      assetInterest = loader.loadAsset(source, pixels: size, fit: fit, priority: loadPriority) { [weak self] result in\n"
             "        if let self, let checks = findRowRecycleChecks(from: self),\n"
             "          checks.holdImageCompletion(self, result, finish: finish)\n"
             "        {\n"

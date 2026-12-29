@@ -6,7 +6,7 @@ use exact_schema::PropId;
 
 /// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
 pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
+    exact_core_plan::geometry_scroll(plan) || exact_core_plan::uses_scroll_metrics(plan)
 }
 
 pub fn viewport(plan: &Plan) -> bool {
@@ -76,6 +76,10 @@ pub fn show_borders(plan: &Plan) -> bool {
     reads_viewport(plan, &["showBorders"])
 }
 
+pub(crate) fn resource_usage(plan: &Plan) -> bool {
+    reads_viewport(plan, &["prefersReducedResourceUsage"])
+}
+
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {
     reads_viewport(
@@ -83,6 +87,7 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
         &[
             "screenReader",
             "prefersReducedMotion",
+            "prefersReducedResourceUsage",
             "prefersReducedTransparency",
             "prefersContrast",
             "differentiateWithoutColor",

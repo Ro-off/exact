@@ -65,7 +65,7 @@ final class MacScrollDrag {
     if let previous = drag.owner { finish(previous) }
     guard host.views[view.nodeId] === view, let scene = host.snapshot,
       let row: ExactSceneScrollExtent = scene.row(view.nodeId, .scrollextent),
-      row.drag_start != 0
+      row.scroll_events & 1 != 0
     else { return }
     drag.owner = view
     drag.lift = nil
@@ -87,6 +87,7 @@ final class MacScrollDrag {
       return true
     }
     discard(view)
+    if !macCoreOffMain { host.take() }
     return false
   }
 
@@ -119,7 +120,9 @@ final class MacScrollDrag {
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: id, generation: generation)
     let value = "0,0,\(stop.x),\(stop.y),\(momentum || gliding ? 1 : 0)"
-    if postAppNativeEvent(session, target, SceneNativeEvent.scrolldragend.rawValue, value, scene) {
+    if postAppNativeEvent(session, target, SceneNativeEvent.scrolldragend.rawValue, value, scene)
+      || !macCoreOffMain
+    {
       host.take()
     }
   }

@@ -288,9 +288,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard let snapshot = host.snapshot, let session = host.session else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: key.0, generation: key.1)
-    guard postAppNativeEvent(session, target, kind.rawValue, value, snapshot) else { return false }
-    host.take()
-    return true
+    let delivered = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    if delivered || !macCoreOffMain { host.take() }
+    return delivered
   }
 
   fileprivate func schedule(_ host: SessionView, _ c: Contact? = nil) {
@@ -468,7 +468,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     }
     switch event.type {
     case .scrollWheel: return wheelInput.route(host, event, sender ?? host.window)
-    case .keyDown: return key(event, activeWindow)
+    case .keyDown, .flagsChanged: return key(event, activeWindow)
     case .leftMouseDown:
       guard activeWindow() != nil else { return false }
       if pending != nil || held != nil { end(host) }

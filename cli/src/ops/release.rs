@@ -7,6 +7,7 @@ use exact_android_tool::windows_host as android;
 mod build_log;
 mod expressions;
 mod installed;
+mod mac_push;
 mod macos;
 mod push;
 #[path = "sets.rs"]
@@ -27,7 +28,7 @@ use exact_apple_stamp::classify::{
     self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
 };
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
-use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
+use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
@@ -78,6 +79,19 @@ fn host_pin(core: &exact_toolchain::Manifest, part: &str) -> Option<HostPartPin>
         sha256: p.sha256.clone(),
         archive_bytes: p.archive_bytes,
     })
+}
+
+pub(super) fn split_warning(sdk: SdkTarget) -> String {
+    let remedy = split_pack_help(sdk);
+    format!("The prebuilt host lacks the split presenter. Even a wide iPad will show one column. {remedy}")
+}
+
+pub(super) fn split_pack_help(sdk: SdkTarget) -> String {
+    let (command, dir) = match sdk {
+        SdkTarget::Simulator => ("pack-dev-sim", "ios-host-simulator"),
+        SdkTarget::Device => ("pack-dev-device", "ios-host-device"),
+    };
+    format!("Run `exact update` in the app directory or build a current pack from the root of an Exact checkout.\ncargo run --locked --release -p exact-apple-tool -- {command} ../{dir}")
 }
 
 fn load_host_metadata_for_plan(
@@ -340,7 +354,7 @@ fn build_ios(
                 "native_reasons": classification.native_reasons,
                 "grants": classification.grants,
                 "entitlements": classification.entitlements,
-                "info_plist": info_keys(&manifest.json, plist::Target::Ios).unwrap_or_default(),
+                "info_plist": ios_info_keys(&manifest.json).unwrap_or_default(),
                 "privacy_manifest": classification.privacy_manifest,
                 "symbol_archive": classification.symbol_archive,
             }),
@@ -477,6 +491,15 @@ fn build_ios(
                 &plan,
             );
         }
+    }
+    if !module_link
+        && stamped
+            .classification
+            .host
+            .as_ref()
+            .is_some_and(|host| host.omits_split)
+    {
+        eprintln!("exact build (iOS) warning: {}", split_warning(sdk));
     }
     let signed = stamped.product.signed;
     let product = stamped.product.ipa.as_ref().unwrap_or(&stamped.bundle_path);
@@ -690,7 +713,7 @@ fn build_admitted(request: &Request) -> Outcome {
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
-                let keys = info_keys(&m.json, plist::Target::Ios).unwrap_or_default();
+                let keys = ios_info_keys(&m.json).unwrap_or_default();
                 result.result["info_plist"] = serde_json::json!(keys);
             }
             return result;

@@ -3,6 +3,9 @@ use exact_core::SmallSort;
 use exact_core_plan::host_facts::NATIVE_SHARE;
 use HostCommand::*;
 
+mod arguments;
+use arguments::*;
+
 /// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
 /// A field name becomes a node only after the turn has projected its scene.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +129,19 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
+    /// The path of a file of the app, which the host checks, and the name that its viewer shows,
+    /// empty for the name of the file.
+    #[cfg(exact_show_file)]
+    ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The receiver of a URL result, the address and whether to query without opening.
+    #[cfg(any(not(exact_core_product), exact_url_results))]
+    UrlResult {
+        id: Id,
+        url: Box<str>,
+        query: bool,
+    },
     /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
     /// the text.
     #[cfg(exact_mac_text_export)]
@@ -212,7 +226,7 @@ pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<Str
 pub(super) struct CommandTarget {
     pub(super) node: u32,
     pub(super) slot: SlotId,
-    unique: bool,
+    pub(super) unique: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -342,150 +356,6 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
     }
-}
-
-fn format_words(args: &[Value]) -> Option<Box<[String; 2]>> {
-    let (command, argument) = args.split_first()?;
-    let words = [command.as_str()?, optional_word(argument, "")?];
-    Some(Box::new(words.map(str::to_owned)))
-}
-
-fn optional_word<'a>(args: &'a [Value], default: &'a str) -> Option<&'a str> {
-    match args {
-        [] => Some(default),
-        [value] => value.as_str(),
-        _ => None,
-    }
-}
-
-fn range_mode(args: &[Value]) -> Option<RangeMode> {
-    RangeMode::parse(optional_word(args, "none")?)
-}
-
-// Web IDL converts an unsigned long before HTML checks range order.
-fn selection_offset(value: f64) -> u32 {
-    if !cfg!(exact_host_appkit) {
-        return value as u32;
-    }
-    value.trunc().rem_euclid(4_294_967_296.0) as u32
-}
-
-fn replacement(args: &[Value]) -> Option<Box<TextReplacement>> {
-    let (text, rest) = args.split_first()?;
-    let (range, mode) = match rest {
-        [] => (None, "preserve"),
-        [Value::Number(start), Value::Number(end), mode @ ..]
-            if start.is_finite() && end.is_finite() && *start >= 0.0 && start <= end =>
-        {
-            let range = [*start, *end].map(selection_offset);
-            if range[0] > range[1] {
-                return None;
-            }
-            (Some(range), optional_word(mode, "preserve")?)
-        }
-        _ => return None,
-    };
-    let selection = match mode {
-        "preserve" => ReplacementSelection::Preserve,
-        "select" => ReplacementSelection::Select,
-        "start" => ReplacementSelection::Start,
-        "end" => ReplacementSelection::End,
-        _ => return None,
-    };
-    Some(Box::new(TextReplacement {
-        text: text.as_str()?.to_owned(),
-        range,
-        selection,
-    }))
-}
-
-fn page_zoom(value: f64) -> u64 {
-    // Preserve an invalid dynamic argument for the issuing window to refuse.
-    if !value.is_finite() || value <= 0.0 {
-        return f64::NAN.to_bits();
-    }
-    // An accumulated step around Actual Size must not create fractional overflow (LLP 1021).
-    [0.5, 0.75, 0.85, 1., 1.15, 1.25, 1.5, 1.75, 2., 2.5, 3.]
-        .into_iter()
-        .find(|step| (value - step).abs() <= 1e-9)
-        .unwrap_or_else(|| value.clamp(0.25, 5.0))
-        .to_bits()
-}
-
-#[cfg(any(test, exact_mac_text_export))]
-fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
-    let [id, Value::Option(None), name, text] = args else {
-        return None;
-    };
-    let (id, name, text) = (id.as_str()?, name.as_str()?, text.as_str()?);
-    let (stem, ext) = name.rsplit_once('.')?;
-    if name.len() > 255
-        || stem.trim().is_empty()
-        || name.starts_with('.')
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-        || !["txt", "md", "tsv", "json"]
-            .iter()
-            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
-        || text.len() > 64 * 1024
-        || text.contains('\0')
-    {
-        return None;
-    }
-    Some(Box::new(([name, id].join("\0"), text.to_owned())))
-}
-
-/// A request names an element as `"#id"`.
-fn picture(entry: &Value) -> Option<String> {
-    let id = entry.as_str()?.strip_prefix('#')?;
-    (!id.is_empty()).then(|| id.to_owned())
-}
-
-fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
-    let [title, text, url, files, ..] = args else {
-        return None;
-    };
-    let mut pictures = Vec::new();
-    #[cfg(any(test, exact_share_files))]
-    let mut paths = Vec::new();
-    match files {
-        Value::Option(None) => {}
-        Value::List(entries) if !entries.is_empty() => {
-            for entry in entries.iter() {
-                #[cfg(any(test, exact_share_files))]
-                if let Some(path) = entry.as_str().filter(|s| s.starts_with("app:/")) {
-                    if path.contains('\0') || path.len() > 4096 || paths.len() == 20 {
-                        return None;
-                    }
-                    paths.push((pictures.len(), path.to_owned()));
-                    continue;
-                }
-                pictures.push(picture(entry)?);
-            }
-        }
-        _ => return None,
-    }
-    Some(Box::new(ShareRequest {
-        origin,
-        title: title.as_str().unwrap_or_default().to_owned(),
-        text: text.as_str().unwrap_or_default().to_owned(),
-        url: url.as_str().map(str::to_owned),
-        pictures,
-        #[cfg(any(test, exact_share_files))]
-        paths,
-        #[cfg(any(not(exact_core_product), exact_share_html))]
-        html: args
-            .get(4)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        #[cfg(any(not(exact_core_product), exact_share_preview))]
-        preview: match args.get(5) {
-            Some(named) => Some(picture(named)?),
-            None => None,
-        },
-    }))
 }
 
 pub(super) fn alignment(block: &Value, inline: &Value) -> [u8; 2] {
@@ -684,6 +554,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
             "captureScreenshot" => !authored && n == 3,
+            #[cfg(exact_show_file)]
+            "showFile" => !authored && n == 2,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 (apple || cfg!(exact_video_picture))
@@ -695,6 +567,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if name.starts_with(exact_plan::REVEAL_THEN) => reveal_targets,
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -795,8 +669,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .and_then(|id| numbers.held(id).or_else(|| session.reader().number(id)));
                     Share(share(args, node))
                 }
+                #[cfg(exact_show_file)]
+                ("showFile", [path, title]) => {
+                    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+                    ShowFile(Box::new((text(path), text(title))))
+                }
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 ("exitPictureInPicture", []) => FloatVideo(None),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                ("canOpenURL" | "openURL", [url, id]) => {
+                    let (Some(url), Some(id)) = (url.as_str(), id.as_str()) else {
+                        continue;
+                    };
+                    UrlResult {
+                        id: id.into(),
+                        url: url.into(),
+                        query: name == "canOpenURL",
+                    }
+                }
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
                     OpenUrl(url.to_owned())
@@ -993,7 +883,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         // The last reveal decides where the clips rest.
-        let (mut targets, mut last) = (None, None);
+        let (mut lists, mut last) = (None, None);
         for command in &self.window.pending_host_commands {
             let Reveal(target, position) = command else {
                 continue;
@@ -1002,12 +892,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 last = None;
                 continue;
             };
-            let by_id = targets.get_or_insert_with(|| {
-                let lists = self.session.as_ref().map(|s| s.virtualized_list_slots());
-                let any = lists.is_some_and(|lists| !lists.is_empty());
-                any.then(|| self.command_targets()).unwrap_or_default()
-            });
-            let Some(slot) = by_id.get(id).map(|target| target.slot) else {
+            if !*lists.get_or_insert_with(|| {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| !s.virtualized_list_slots().is_empty())
+            }) {
+                continue;
+            }
+            let Some(CommandTarget { slot, .. }) = self.command_target(id, &[]) else {
                 continue;
             };
             #[cfg(all(exact_native, target_os = "ios"))]
@@ -1086,15 +978,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let image =
             |name: &str| name == exact_core_plan::COPY_IMAGE && plan.module_named(name).is_none();
         let copy = |name: &str| image(name) || exact_core_plan::clipboard_command(plan, name);
-        let targets = core::cell::OnceCell::new();
         for (name, args) in session.drain_matching_commands(copy) {
             if image(&name) {
                 let [value] = args.as_slice() else { continue };
                 let Some(id) = value.as_str().and_then(|s| s.strip_prefix('#')) else {
                     continue;
                 };
-                let targets = targets.get_or_init(|| self.command_targets());
-                if let Some(target) = targets.get(id).filter(|t| t.unique) {
+                if let Some(target) = self.command_target(id, &[]).filter(|t| t.unique) {
                     if let Some(generation) = self.slot_generation(target.slot) {
                         write(None, target.node, generation);
                     }
@@ -1112,17 +1002,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
+        self.targets(None, scope)
+    }
+
+    fn command_target(&self, id: &str, scope: &[String]) -> Option<CommandTarget> {
+        self.targets(Some(id), scope).remove(id)
+    }
+
+    fn targets(&self, only: Option<&str>, scope: &[String]) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
             return targets;
         };
         let reader = session.reader();
-        let numbers = &self.view.numbers;
-        let target = |slot| {
-            let row = reader.get(slot)?;
-            let id = row.properties.owned(StringProperty::Id).ok()??;
-            let node = numbers.held(slot).or_else(|| reader.number(slot))?;
-            let unique = true;
+        let mut mounted = Vec::new();
+        let mut add = |row: &exact_core::scene_delta::TextNode, place: usize| {
+            let id = row.properties.string(StringProperty::Id);
+            let Some(id) = id.filter(|id| only.is_none_or(|only| *id == only)) else {
+                return;
+            };
+            let Ok(id) = id.try_string() else {
+                return;
+            };
+            let slot = row.id;
+            let node = self.view.numbers.held(slot).unwrap_or(row.number);
             let depth = if scope.is_empty() {
                 0
             } else {
@@ -1132,19 +1035,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .take_while(|(a, b)| *a == b.as_str())
                     .count()
             };
-            Some((id, CommandTarget { node, slot, unique }, depth))
+            let unique = true;
+            mounted.push((id, CommandTarget { node, slot, unique }, depth, place));
         };
-        let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
+        if let Some(rows) = self.published_rows() {
+            // This visit is not in tree order, so each row brings its published place.
+            reader.for_each_named(|row| {
+                if let Some(place) = rows.index(row.id) {
+                    add(row, place);
+                }
+            });
+        } else {
+            for row in self.mounted_slots(&reader).filter_map(|id| reader.get(id)) {
+                add(&row, 0);
+            }
+        }
         let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted
-            .small_sort_by_key(|(_, target, depth)| (covered(target), core::cmp::Reverse(*depth)));
-        for (id, target, _) in mounted {
+        mounted.small_sort_by_key(|(_, target, depth, place)| {
+            (covered(target), core::cmp::Reverse(*depth), *place)
+        });
+        for (id, target, ..) in mounted {
             let entry = targets.entry(id);
             entry
                 .and_modify(|t| t.unique &= covered(t) != covered(&target))
                 .or_insert(target);
         }
         targets
+    }
+
+    /// The places of the published rows, while they still describe the mounted tree. A take
+    /// that finds nothing to send clears the dirty flag, so this compares epochs.
+    fn published_rows(&self) -> Option<&exact_core::scene_names::PublishedRows> {
+        let base = self.session.as_ref()?.core().scene_base();
+        let current = base.head == base.frozen.unwrap_or(base.acknowledged);
+        let last = self.view.last.as_ref();
+        last.filter(|_| current && !self.view.status.recovering())
+            .map(|last| &last.rows)
     }
 
     /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
@@ -1200,7 +1126,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Without exactly one, an origin that no element has.
     #[cfg(all(feature = "app-modules", exact_host_appkit))]
     pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
-        let found = self.command_targets().get(id).and_then(|target| {
+        let found = self.command_target(id, &[]).and_then(|target| {
             let node = target.unique.then_some(target.node)?;
             Some((node, self.node_generation(node)?))
         });
@@ -1223,7 +1149,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let pending = core::mem::take(&mut self.window.pending_host_commands);
         #[cfg(exact_motion_results)]
         let mut motions = Vec::new();
-        let targets = std::cell::OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut ticket = None;
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
@@ -1235,13 +1160,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.pending_host_commands.push(cmd);
                 continue;
             }
-            let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
+            let target = |id: &str| self.command_target(id, &[]);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
-                Focus(field) if field.scope.is_empty() => node(&field.id).map(Focus),
                 Focus(field) => self
-                    .targets_in_scope(&field.scope)
-                    .get(&field.id)
+                    .command_target(&field.id, &field.scope)
                     .map(|t| Focus(t.node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
@@ -1275,8 +1198,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             return false;
                         }
                         let kind = item.node.kind;
+                        // AppKit has a panel for files alone.
                         kind == Kind::File as u32
                             || !file_only
+                                && !cfg!(exact_host_appkit)
                                 && [
                                     Kind::Date,
                                     Kind::Time,
@@ -1424,6 +1349,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                UrlResult { id, url, query } => {
+                    target(&id).filter(|t| t.unique).map(|t| UrlResult {
+                        id: t.node,
+                        url,
+                        query,
+                    })
+                }
+                #[cfg(exact_show_file)]
+                ShowFile(file) => Some(ShowFile(file)),
                 #[cfg(exact_mac_text_export)]
                 TextExport(token, request) => Some(TextExport(token, request)),
                 SetScheme(s) => Some(SetScheme(s)),
@@ -1440,8 +1375,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
-                    let node = target(&id).filter(|t| t.unique).map_or(0, |t| t.node);
-                    motions.push((ticket, node));
+                    let node = match target(&id) {
+                        Some(t) if t.unique => t.node,
+                        Some(_) => 0,
+                        None => self.departed(&id).unwrap_or(0),
+                    };
+                    motions.push((ticket, node, id));
                     Some(AwaitMotion(ticket, node))
                 }
             };

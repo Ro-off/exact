@@ -306,10 +306,16 @@ pub enum FieldAction {
     /// The node and generation of the element that takes the focus, if there is one.
     Blur(Option<(Node, u32)>),
     Submit,
+    /// The formats at the caret or across the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    Formats(Box<MarkdownSelection>),
     Control(ControlEdit),
     /// The pointer over a shown element.
     #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
+    /// What a person has selected in a paragraph.
+    #[cfg(feature = "contact-input")]
+    Select(Box<TextSelection>),
     Choose(Box<FieldChoice>),
     /// The session's Picked metadata, an empty string when the copy failed, or None when the
     /// person cancelled. Only the presenting window can resolve the handles.
@@ -327,6 +333,30 @@ pub enum FieldAction {
         inside: bool,
         ratio: f64,
     },
+    /// An element has another size, which the engine reads from its layout.
+    #[cfg(feature = "intersect-input")]
+    Resize,
+}
+
+/// The part of a paragraph that is selected. An empty one has no text and no lines.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextSelection {
+    pub text: String,
+    /// UTF-16 units of the paragraph's text before it.
+    pub start: u32,
+    /// Its box in each line, in layout pixels from the corner of the viewport.
+    pub lines: Vec<[f32; 4]>,
+}
+
+/// What a Markdown field says of its selection. Its editor keeps the offsets.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkdownSelection {
+    pub formats: String,
+    pub mixed: bool,
+    pub link: String,
+    pub unavailable: String,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
@@ -347,6 +377,8 @@ impl Contact {
         matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
             && (self.edge, self.pointer, self.at.modifiers)
                 == (next.edge, next.pointer, next.at.modifiers)
+            // The move that starts a drag still names what it is over.
+            && self.aim.is_none() == next.aim.is_none()
     }
 }
 
@@ -385,6 +417,9 @@ pub struct Contact {
     pub pressure: f32,
     /// How far it is from its last event.
     pub moved: [f32; 2],
+    /// The point of the border box over the event's target. Without one, the target is the
+    /// element that holds the pointer.
+    pub aim: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -938,7 +973,8 @@ pub trait Engine {
     /// The next revision to present, if one is published and none is in flight.
     fn take_revision(&mut self) -> Result<Option<Revision>, String>;
     /// Boot or navigate to a URL, returning its canonical form; an unmatched URL selects the
-    /// not-found route when the app declares one.
+    /// not-found route when the app declares one. A web address can have query parameters that
+    /// no route declares: they are left out, as in a document load on the web.
     fn open(&mut self, url: &str) -> Result<String, Refusal>;
     fn url(&self) -> String;
     fn turns(&self, from: u64) -> Vec<Turn>;

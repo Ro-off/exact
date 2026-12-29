@@ -209,7 +209,7 @@ fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
     observe_controls(
         "switch-target",
         "apple/tool/tests/accessibility/switch-target.contract",
-        false,
+        true,
         include_str!("accessibility/SwitchTarget.swift"),
         "SwitchTarget",
     )
@@ -474,6 +474,33 @@ fn native_editors_keep_their_descriptions() -> Result<()> {
     device.delete()
 }
 
+#[test]
+#[ignore = "searches UIKit's custom rotor on a simulator"]
+fn rotor_follows_current_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor")?,
+        serde_json::json!([
+            {"next":"B","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches from a pushed page and a presented sheet on a simulator"]
+fn rotor_follows_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-pages")?,
+        serde_json::json!([
+            {"name":"Page","next":true,"previous":true},
+            {"name":"Sheet","next":true,"previous":true},
+        ])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(
@@ -483,7 +510,11 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
             reference: false,
         },
         app,
-        &root().join(format!("apple/tool/tests/accessibility/{app}.contract")),
+        &root().join(if app == "a-rotor" {
+            "apps/apple-list/a-rotor.contract".to_owned()
+        } else {
+            format!("apple/tool/tests/accessibility/{app}.contract")
+        }),
     )?;
     let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     let report = device.install(&product).and_then(|()| {
@@ -1189,4 +1220,37 @@ fn a_hidden_viewless_row_keeps_its_leaves_out_of_automation() -> Result<()> {
         "{report}"
     );
     device.delete()
+}
+
+#[test]
+#[ignore = "checks independent section disclosures in an iPad split"]
+fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "sidebar-disclosure",
+        &root().join("apps/apple-list/disclosure.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device = Simulator::pad(&format!("b-disclosure-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--sidebar-disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        let observe = include_str!("accessibility/SidebarDisclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Sidebar")?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
 }

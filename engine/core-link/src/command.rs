@@ -125,7 +125,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
+    ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", features::pointer_events),
+    ("--has-pointers", |plan| {
+        let mut resources = plan.resources.iter();
+        resources.any(|row| features::reads_pointers(plan, &row))
+    }),
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor.
         native_tables::popover_anchor(plan)
@@ -179,6 +184,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-shared-settings", |plan| {
         plan.root_settings_required() && link::plan_opens_android_windows(plan)
     }),
+    ("--has-sheet-stops", native_tables::limits_sheet_stops),
     ("--has-show-picker", features::uses_show_picker),
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),

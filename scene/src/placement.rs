@@ -112,12 +112,12 @@ impl crate::Snapshot {
 /// bounds at each ancestor would inflate a child under opposite rotations.
 #[derive(Clone, Copy)]
 pub struct Placement {
-    origin: [f64; 2],
+    pub(crate) origin: [f64; 2],
     axes: [f64; 4],
 }
 
 impl Placement {
-    fn at(x: f64, y: f64) -> Self {
+    pub(crate) fn at(x: f64, y: f64) -> Self {
         Self { origin: [x, y], axes: [1., 0., 0., 1.] }
     }
 
@@ -127,7 +127,7 @@ impl Placement {
     }
 
     /// The place of a point in the axes of this placement.
-    fn within(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn within(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         let [a, b, c, d] = self.axes;
         let det = a * d - b * c;
         let [ox, oy] = self.origin;

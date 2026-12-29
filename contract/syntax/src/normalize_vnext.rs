@@ -64,6 +64,12 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
+    normalize_syntax(file, whole)?;
+    crate::inline::visit_visible::declare(file);
+    Ok(())
+}
+
+fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
@@ -222,6 +228,7 @@ fn component_needs_normalization(c: &Component) -> bool {
         } => {
             attrs.iter().any(|a| {
                 a.name == STYLE_LIST_ATTR
+                    || a.name == "-exact-rotor"
                     || a.name == "bind"
                     || (tag == "input" && a.name == "multiple")
             }) || positional

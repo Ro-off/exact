@@ -255,6 +255,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Truncationchange,
         EventKind::Pinch,
         EventKind::Pinchrelease,
+        EventKind::ExactDetentChange,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -373,6 +374,23 @@ fn loading_is_a_validation_pass() {
             ..
         })
     ));
+}
+
+#[test]
+fn command_checks_its_name_before_reading_the_argument_count() {
+    let mut plan = Plan::default();
+    plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);
+    let code = Code { offset: 0, len: 6 };
+    assert_eq!(
+        plan.check_code(code),
+        Err(CodeError::BadIndex {
+            pc: 1,
+            table: "strings",
+            index: 0,
+        })
+    );
+    plan.strings.push("open");
+    assert_eq!(plan.check_code(code), Err(CodeError::Truncated { pc: 1 }));
 }
 
 #[path = "format/mutations.rs"]
@@ -863,6 +881,21 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Return as u8);
     assert_eq!(with(crossed), bad(7, 14));
+    // An earlier jump spans one body and lands inside the next.
+    let mut later = Asm::new();
+    let first = later.label();
+    let inside = later.label();
+    let last = later.label();
+    later
+        .jump(inside)
+        .each_item(Opcode::Map, first)
+        .simple(Opcode::Unit)
+        .place(first)
+        .each_item(Opcode::Filter, last)
+        .place(inside)
+        .simple(Opcode::Unit)
+        .place(last);
+    assert_eq!(with(later.finish()), bad(0, 16));
 }
 
 #[test]
@@ -897,11 +930,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
 /// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
 /// `graphemes` and `isIdeographic`.
+/// The event roster appends `-exact-detent-change` after `pinchrelease`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xa6798d991cbd96a5,
+        FORMAT_DIGEST, 0x8ff1c6b9f6222897,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

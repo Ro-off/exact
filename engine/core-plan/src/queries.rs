@@ -31,6 +31,11 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
 }
 
+/// Whether an action awaits the motion of a named element.
+pub fn uses_motion_results(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name.starts_with(exact_plan::MOTION_THEN))
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     use EventKind::{Key, Keycapture, Keyup};
@@ -106,6 +111,11 @@ pub fn uses_scroll_metrics(plan: &Plan) -> bool {
     calls(plan, Stdlib::ScrollMetrics)
 }
 
+/// Whether an action asks which elements are under a point.
+pub fn reads_points(plan: &Plan) -> bool {
+    calls(plan, Stdlib::ElementFromPoint) || calls(plan, Stdlib::ElementsFromPoint)
+}
+
 fn calls(plan: &Plan, function: Stdlib) -> bool {
     any_instruction(plan, |ins| {
         ins.op == Opcode::Call && ins.args[0] == function as u64
@@ -163,6 +173,11 @@ pub fn share_required(plan: &Plan) -> bool {
     share_results_required(plan)
         || plan.strings.iter().any(|name| name == "share")
             && any_command(plan, |name, _| name == "share")
+}
+
+/// Whether an action shows a file in another app (LLP 1069.012).
+pub fn show_file_required(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "showFile")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
@@ -237,8 +252,12 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
     {
         return true;
     }
-    let candidate =
-        |name: &str| matches!(name, "showModal" | "showPopover" | "hidePopover" | "close");
+    let candidate = |name: &str| {
+        matches!(
+            name,
+            "showModal" | "showPopover" | "togglePopover" | "hidePopover" | "close"
+        )
+    };
     plan.strings.iter().any(candidate)
         && any_command(plan, |name, argc| {
             candidate(name) && (name != "close" || argc != 0)

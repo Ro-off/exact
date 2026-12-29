@@ -13,6 +13,12 @@ mod product;
 use product::*;
 pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
 
+impl core_product::Selected {
+    fn has_intent_parameters(&self) -> bool {
+        self.tools.is_some() || self.activity_presses
+    }
+}
+
 impl crate::admit::Playback {
     pub(super) fn now_playing(self) -> bool {
         self.background && self.exclusive
@@ -50,8 +56,15 @@ impl swift_hooks::SwiftHooks {
         }
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+        }
+        self.link_popover_sources(sources);
+    }
+
+    pub(super) fn link_popover_sources(&self, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
             sources.swift(self.alerts, "swift/PopoverSide");
             sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
+            sources.swift(self.alerts && self.popover_rect, "controls/PopoverRect");
         }
     }
 
@@ -264,7 +277,11 @@ pub(super) fn text_sources(
             reloadable || needs_ink_edges(plan, &mounts),
             "fonts/LineHeight",
         );
-        sources.swift(trim, "swift/TextBox");
+        let numerals = reloadable || selection::numerals(plan);
+        if numerals {
+            sources.group("numerals", &["NumericText", "NumericLabel"]);
+        }
+        sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
@@ -273,16 +290,7 @@ pub(super) fn text_sources(
         || symbols
         || pressed
         || exact_core_link::plan_uses_inline_controls(plan);
-    let text = exact_schema::NodeType::Text as u8;
-    let standalone = reloadable
-        || plan.nodes.iter().any(|node| {
-            node.node_type == text
-                && exact_core_plan::has_press_action(plan, &node)
-                && mounts
-                    .ancestors(&node)
-                    .iter()
-                    .all(|&id| plan.node(id).node_type != text)
-        });
+    let standalone = reloadable || exact_core_plan::plan_uses_text_control(&mounts);
     sources.swift(standalone, "controls/TextControl");
     let pills = reloadable || selection::appkit::inline_pills(plan);
     sources.swift(pills, "fonts/InlinePill");
@@ -461,6 +469,7 @@ pub(super) fn select_opt_in_hosts(
         apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
+        popover_rect: own.config.popover_rect,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -469,6 +478,7 @@ pub(super) fn select_opt_in_hosts(
         accent_follows_dial: link::accent_follows_dial(plan),
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
+        native_controllers: own.packages.may_embed_controller(),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -492,6 +502,7 @@ pub(super) fn select_opt_in_hosts(
     };
     if let Some(reader) = &hooks.reader {
         reader.attach(own.config.document_commands, sources);
+        sources.swift(own.config.reader_selection, "reader/ReaderSelection");
     }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
@@ -549,7 +560,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
-        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button
+            || own.config.uikit.date_metrics
+            || hooks.material
+            || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
@@ -581,10 +595,15 @@ pub(super) fn select_opt_in_hosts(
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
+        sources.swift(hooks.scroll_timelines, "motion/TimelineNames");
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
-        sources.swift(hooks.box_shadow, "motion/ShadowExit");
+        sources.swift(
+            (reloadable || link::plan_uses_exits(plan))
+                && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
+            "motion/ShadowExit",
+        );
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
         sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
@@ -599,6 +618,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
+    hooks.numerals = reloadable || selection::numerals(plan);
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
@@ -608,7 +628,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(
+        hooks.text_size_limit || own.config.uikit.date_metrics,
+        "text-size/TextSizeCategory",
+    );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
@@ -616,15 +639,25 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
+    sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
+    let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
+    let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
+    sources.swift(sections, "tabs/SidebarSections");
+    sources.swift(sections || compact, "tabs/TabPages");
+    sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
         hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
     sources.swift(hooks.tab_placement, "tabs/SeparateTab");
+    hooks.compact_tabs = compact;
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar
         && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
     sources.swift(menus, "tabs/TabMenus");
-    sources.sidebar_delegate(menus);
+    let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
+    sources.swift(presentation, "tabs/TabPresentation");
+    sources.sidebar_delegate(menus || presentation);
     let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
     let drops = hooks.native_tab_bar
         && (reloadable
@@ -715,6 +748,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
@@ -911,9 +945,7 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
-    if ctx.own.links.is_some() && !ctx.own.config.field_length {
-        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
-    }
+    ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
@@ -921,7 +953,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
-        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
+        bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
@@ -930,11 +962,13 @@ pub(super) fn compile_and_link(
             root().join("apple/development/Host.h").display()
         );
     }
-    if ctx.own.packages.calls {
+    if ctx.own.packages.calls || hooks.native_controllers {
         sources.push(root().join("apple/native-views/PresentationOwner.swift"));
         if hooks.alerts {
             sources.push(root().join("apple/native-views/DialogPresenter.swift"));
         }
+    }
+    if ctx.own.packages.calls {
         bridge.push_str(native_views::calls::HEADER);
         bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
         if hooks.ibex_carrier {
@@ -983,6 +1017,7 @@ pub(super) fn compile_and_link(
         && !hooks.sdui
         && ctx.resident.is_none()
         && ctx.canvas_product.is_none()
+        && !ctx.own.activity_presses
         && packages.can_reuse_host();
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     let mut link = Vec::new();
@@ -1002,7 +1037,7 @@ pub(super) fn compile_and_link(
         && !separate
         && !ctx.compile_only
         && ctx.manifest.json.get("controls").is_none()
-        && ctx.own.tools.is_none()
+        && !ctx.own.has_intent_parameters()
         && ctx.own.placed_widgets.is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
@@ -1034,7 +1069,12 @@ pub(super) fn compile_and_link(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
         );
+        sources.swift(
+            ctx.own.module_tasks || ctx.own.activity_presses,
+            "background/BackgroundWake",
+        );
         sources.swift(ctx.own.module_tasks, "background/ModuleTasks");
+        sources.swift(ctx.own.activity_presses, "background/PressHost");
         attach(clipboard::Adapter::Background {
             has_exact_modules: clipboard,
         })?;
@@ -1127,7 +1167,7 @@ pub(super) fn compile_and_link(
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
     // App Intents uses reflection to match a parameter to its stored field.
-    let app_swift = has_app_swift(packages, false) || ctx.own.tools.is_some();
+    let app_swift = has_app_swift(packages, false) || ctx.own.has_intent_parameters();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));

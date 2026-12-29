@@ -9,12 +9,20 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for (images, area, backdrop) in [
-        (false, "", false),
-        (true, r#"position-area="right""#, false),
-        (false, r#"position-anchor="--word""#, true),
-        (false, "", true),
+    for (images, area, backdrop, limits, rect) in [
+        (false, "", false, false, false),
+        (true, r#"position-area="right""#, false, true, false),
+        (false, r#"position-anchor="--word""#, true, true, false),
+        (false, "", true, false, false),
+        (true, "", false, false, true),
     ] {
+        let action = if rect {
+            r#"  action define(x: number):
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=32, width=64, height=18))
+"#
+        } else {
+            ""
+        };
         let rows = if backdrop {
             "        ::backdrop:\n          backdrop-filter=\"blur(8px)\"\n"
         } else {
@@ -22,9 +30,9 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         };
         let plan = contract::compile(&format!(
             r#"component App:
-  view:
+{action}  view:
     column:
-      button "Word" anchor-name="--word" popovertarget="definition"
+      button "Word" id="page" anchor-name="--word" popovertarget="definition"
       column id="definition" popover="auto" {area}:
         text "Definition"
       dialog aria-label="Edit":
@@ -32,19 +40,23 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
 "#
         ))
         .unwrap();
-        let side = !area.is_empty();
+        let side = !area.is_empty() || rect;
         let named = area.contains("position-anchor");
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
             .unwrap();
+        own.links = Some("links.rs".into());
+        own.config.uikit.sheet_stops = limits;
         own.config.target = "aarch64-apple-ios".into();
         own.config.catalogue = "rust-native".into();
         own.config.piece = "session".into();
         let args = crate::build::core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
         for (flag, selected) in [
+            ("exact_sheet_stops", limits),
             ("exact_apple_backdrop", backdrop),
             ("exact_popover_side", side),
             ("exact_popover_anchor", named),
+            ("exact_popover_rect", rect),
         ] {
             assert_eq!(
                 args.iter().any(|arg| arg.contains(flag)),
@@ -66,8 +78,13 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         hooks.alerts = crate::selection::alerts(&plan);
         // Swift chains the transport header before the host's bridging header.
         let mut bridge = String::from("#include \"Carrier.h\"\n");
+        own.select_scene_fields(&mut bridge);
         hooks.link_dialog_fields(&mut bridge, &mut sources);
-        for (file, selected) in [("PopoverSide.swift", side), ("PopoverAnchor.swift", named)] {
+        for (file, selected) in [
+            ("PopoverSide.swift", side),
+            ("PopoverAnchor.swift", named),
+            ("PopoverRect.swift", rect),
+        ] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(file)),
                 selected,
@@ -87,6 +104,9 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         bridge += "#include \"Session.h\"\n#ifdef IMAGES\nvoid check(void) { (void)&exact_images_sizes; }\n#endif\n";
         bridge +=
             &format!("_Static_assert(sizeof(ExactSceneDialog) == {bytes}, \"Dialog layout\");\n");
+        let chrome = if limits { 64 } else { 60 };
+        bridge +=
+            &format!("_Static_assert(sizeof(ExactSceneChrome) == {chrome}, \"Chrome layout\");\n");
         std::fs::write(&source, bridge).unwrap();
         let mut cc = std::process::Command::new("cc");
         cc.args([
@@ -442,7 +462,7 @@ fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
             own.config.playback.audio = enabled;
             own.config.button_hints = true;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
-            assert!(header.contains("drag_start"), "{flags:?}");
+            assert!(header.contains("scroll_events"), "{flags:?}");
             assert!(header.contains("ExactSceneAdvisoryTitle"), "{flags:?}");
             assert_eq!(
                 header.contains("ExactSceneAudioPlayback"),
@@ -466,7 +486,7 @@ fn hatches_changes_only_the_hatches_bit_of_each_native_schema_version() {
         let [plain, hatches] = [false, true].map(|enabled| {
             own.config.uikit.hatches = enabled;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
-            assert!(header.contains("drag_start"), "{flags:?}");
+            assert!(header.contains("scroll_events"), "{flags:?}");
             assert_eq!(header.contains("ExactSceneHatch"), enabled, "{flags:?}");
             version(swift)
         });
@@ -683,10 +703,12 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
 }
 
 #[test]
-fn only_a_scroll_with_a_paint_margin_links_the_reader() {
+fn scroll_readers_link_independently() {
     let shelf = include_str!("../../tests/nested_paging/shelf.contract");
-    for margin in [false, true] {
-        let source = if margin {
+    for (margin, zoom) in [(false, false), (true, false), (false, true)] {
+        let source = if zoom {
+            include_str!("../../tests/gestures/scroll-zoom/app.contract").to_owned()
+        } else if margin {
             shelf.to_owned()
         } else {
             shelf.replace(" -exact-scroll-clip-margin=8", "")
@@ -702,6 +724,10 @@ fn only_a_scroll_with_a_paint_margin_links_the_reader() {
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_scroll_clip")),
             margin
+        );
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_scroll_zoom")),
+            zoom
         );
     }
 }

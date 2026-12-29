@@ -439,11 +439,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        // The library owns File shortcuts until the window takes a document.
         if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
+            || item.representedObject is NSDocument.Type
           {
             documentCommands.append((submenu, item))
             submenu.removeItem(item)
@@ -781,6 +782,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
+      if !macCoreOffMain { host.take() }
       return false
     }
     if context != nil { host.pendingContextMenu = (request, nil) }
@@ -883,8 +885,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macMenuGroups, let header = macMenuHeader(snapshot, entry.nodeId, &group, nil) {
         menu.addItem(header)
       }
-      let item = NSMenuItem(
-        title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+      let item = entry.item(#selector(handleContextMenuItem(_:)))
       item.target = self
       item.tag = Int(entry.nodeId)
       let role = snapshot.role(entry.nodeId)
@@ -896,10 +897,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
         item.submenu = buildMenu(target, snapshot, request, path)
       }
-      item.isEnabled =
-        entry.enabled
-        && !macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId)
-      if entry.checked { item.state = .on }
+      if macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId) {
+        item.isEnabled = false
+      }
       menu.addItem(item)
     }
     macMenuPalettes(snapshot, id, menu)
@@ -966,6 +966,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       else { return }
       item = parent
     }
+    rememberPickerMenu(host, id) { (context.owner, context.generation) }
     self.context = nil
     pressMacMenuItem(self, id)
   }

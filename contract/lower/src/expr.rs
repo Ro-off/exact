@@ -94,12 +94,21 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             .collect();
     }
     if matches!(name, "showPopover" | "togglePopover") {
-        return vec![args.first(), named("source")];
+        // Keep the two ids next to the command so UIKit can prove both are
+        // literal even when the rectangle depends on an action argument.
+        let mut out = vec![args.first(), named("source")];
+        if let Some(rect) = named("sourceRect") {
+            out.insert(0, Some(rect));
+        }
+        return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,
     // suggestedName, text)`: four, where the copy of a file is three.
     if name == "saveFile" && args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
         return vec![args.first(), None, named("suggestedName"), named("text")];
+    }
+    if name == "showFile" {
+        return vec![args.first(), named("title")];
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the

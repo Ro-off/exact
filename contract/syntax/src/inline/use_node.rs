@@ -25,6 +25,15 @@ enum Origin {
 }
 
 impl Provided {
+    /// Lets the components on a visit ask whether it is on screen.
+    pub(super) fn visit_visible(visit: &super::RouteVisit, span: crate::Span) -> Self {
+        Self {
+            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+            value: visit_visible::provided(visit, span),
+            origin: Origin::View,
+        }
+    }
+
     fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
         Self {
             name: b.name.clone(),
@@ -659,6 +668,7 @@ fn prepare_use<'a>(
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
+    let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -704,8 +714,19 @@ fn prepare_use<'a>(
             .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
             .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
             .collect();
+        let restore = route
+            .filter(|(_, v, _)| v.parent_instance == ctx.instance)
+            .and_then(|(routes, _, i)| routes.rows[i].fields.iter().find(|f| f.name == "restore"));
+        let visit_name = |name: &str| {
+            let mut id = lifted(name, n);
+            if matches!(restore.map(|f| &f.value), Some(Expr::Ident(selected, _)) if selected == name)
+            {
+                id.push_str("#restore");
+            }
+            id
+        };
         for r in &data_resources {
-            visit_subst.insert(r.name.clone(), Expr::Ident(lifted(&r.name, n), r.span));
+            visit_subst.insert(r.name.clone(), Expr::Ident(visit_name(&r.name), r.span));
         }
         for (d, dexpr) in derives.iter() {
             let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
@@ -735,7 +756,7 @@ fn prepare_use<'a>(
                 );
                 continue;
             }
-            let lifted_name = lifted(&r.name, n);
+            let lifted_name = visit_name(&r.name);
             let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
             let r_args: Vec<_> = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
             let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));
@@ -964,13 +985,11 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task = !c.tasks.is_empty()
-        && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx
-            .gates
-            .iter()
-            .any(|g| matches!(g, Gate::Local | Gate::Panel))
-        && c.supports_frame_tasks(true);
+    let row_task =
+        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
+    if row_task && ctx.route_entry.is_some() {
+        ctx.page_task.get_or_insert(*span);
+    }
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
@@ -1006,7 +1025,8 @@ fn prepare_use<'a>(
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, screen, ctx)
+        else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
             return None;

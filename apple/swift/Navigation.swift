@@ -287,8 +287,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modalController.view = content
     controllers[entry.visit] = modalController
     content.backgroundColor =
-      routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
-      ?? .systemBackground
+      sheetMaterial(self, entry.node)
+      ? .clear
+      : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
+        ?? .systemBackground
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -536,6 +538,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         let top = item.entries.last, controllers[top.visit]?.isViewLoaded == true
       else { continue }
       if let root = item.entries.first, let sheet = nav.sheetPresentationController {
+        reportSelectedStop(self, root, sheet)
         let result = reportSheetInteraction(self, root, sheet)
         guard accepted(result) else { break }
         if result > 0 { changed = true }
@@ -1327,6 +1330,9 @@ private func flySharedElements(_: some UIView, _: UINavigationController) {}
 @MainActor private func refreshSystemBars<T: UIView>(_: T) {}
 private func routeSheetOptions(_: some UIView, _: ExactSceneEntry, _: UISheetPresentationController)
 {}
+private func reportSelectedStop(
+  _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
+) {}
 private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
@@ -1364,13 +1370,14 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 }
 
 @MainActor func routePresentationOwner(
-  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool = true
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool, requireTop: Bool
 ) -> UIViewController? {
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,
     !requireTop || nav.topViewController === page, !host.modals.isRetiring(nav)
   else { return nil }
   let group = entry.modal_group
-  if group != 0 {
+  // The inspector keeps its sheet group until the engine acknowledges the column.
+  if group != 0 && (requireTop || mountedInspector(host) != entry.visit) {
     guard host.modals.navigation[group] === nav, nav.presentingViewController != nil,
       !starting || host.modals.dismissalOwners[group] == nil
     else { return nil }
@@ -1380,3 +1387,5 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 }
 
 @MainActor private func interruptPointer(_: some AnyObject) {}
+
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }

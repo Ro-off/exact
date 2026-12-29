@@ -142,6 +142,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Value::Str(current) = columns.get(PropId::Src as u16)? else {
             return None;
         };
+        #[cfg(exact_reader_fetch)]
+        return crate::carried::reader_source(columns.as_ref(), current).ok();
+        #[cfg(not(exact_reader_fetch))]
         current.try_string().ok()
     }
 
@@ -440,6 +443,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint = paint.as_ref();
             if site.node_type != NodeType::Image as u8 {
                 let data = crate::border::resolve_vector_paint(
+                    sites.uikit,
                     kind,
                     site,
                     &row,

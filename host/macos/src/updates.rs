@@ -11,7 +11,7 @@ pub(crate) const DEFAULT_WORLD: &str = "world";
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
 /// is left out too: an installed app without it runs the update as before.
 const BUILD_ONLY: &str =
-    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
+    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory automatic_activation launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
 
 /// The final selection's features that a delivered plan can need, the engine's native tables,
 /// which the core link emits only for a build with native hints, and the files that the plan's
@@ -308,4 +308,29 @@ fn a_mac_update_keeps_the_canvas_worlds_of_the_installed_app() {
     assert!(refused.contains(reason), "{refused}");
     let text = source.replace("Below", "Under");
     assert_eq!(stage(&installed, recorded(&text, true)), "staged");
+}
+
+#[test]
+fn a_mac_update_needs_swipe_reporting_beside_popover_reporting() {
+    let source = r#"component App:
+  state shown = false
+  action go:
+    shown = false
+  action changed(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      column id="options" popover="auto" toggle=changed:
+        text "Menu"
+      column delete=go:
+        text "Card"
+"#;
+    let before = recorded(source, false);
+    let next = recorded(
+        &source.replace("delete=go", "delete=go toggle=changed"),
+        false,
+    );
+    let reason = stage(&before, next.clone());
+    assert!(reason.contains("swipe_toggles"), "{reason}");
+    assert_eq!(stage(&next, next.clone()), "staged");
 }

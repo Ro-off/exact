@@ -1,6 +1,6 @@
 use exact_plan::EventKind;
 
-/// What a document without scripts reports (LLP 1253.002 D2). It has no base URL. Its blocked
+/// What a document without scripts reports (LLP 1253.002 D2). It hides the private base URL. Its blocked
 /// links count from one, and request zero says that its process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
 pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
@@ -78,7 +78,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ControlInput | NativeEvent::RangeReplacement | NativeEvent::MarkedInput => {
             EventKind::Input
         }
-        NativeEvent::ControlChange => EventKind::Change,
+        NativeEvent::ControlChange | NativeEvent::UrlResult => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
         NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
@@ -110,6 +110,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ScrollDragEnd => EventKind::Scrolldragend,
         NativeEvent::DocumentScroll => EventKind::Scroll,
         NativeEvent::ScrollSnapChange => EventKind::Scrollsnapchange,
+        NativeEvent::DetentChange => EventKind::ExactDetentChange,
         NativeEvent::AccessibilityFocus => EventKind::Accessibilityfocuschange,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,

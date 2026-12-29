@@ -18,7 +18,7 @@ component App
         for i in 0..reader.len() {
             if let Some(node) = reader.node_at(i) {
                 if node.text == label {
-                    return state(&node.properties).0;
+                    return state(&node.properties).authored.0;
                 }
             }
         }
@@ -71,7 +71,10 @@ fn a_vertical_splitter_carries_focus_orientation_and_a_fraction_of_its_range() {
     let rows: Vec<_> = (0..reader.len())
         .filter_map(|i| {
             let p = reader.node_at(i)?.properties;
-            Some((flags(&p, 0, [1, 2]), state(&p)))
+            let mut authored = (0, 0);
+            let count = crate::state::work_tests::allocations(|| authored = state(&p).authored);
+            assert_eq!(count, 0);
+            Some((flags(&p, 0, [1, 2]), authored))
         })
         .collect();
     assert_eq!(

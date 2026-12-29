@@ -30,6 +30,9 @@ pub(super) use crate::transfer::local_drop;
 pub(super) use navigation::{with_bar, NavUpdate, Navigation};
 pub(super) use transfer::{publish_drag_offer, publish_drop};
 
+pub(super) const TITLE_EDITOR: bool = cfg!(any(not(exact_core_product), exact_title_editor));
+pub(super) const TITLE_FIELD_FLAG: u32 = 1 << 25;
+
 pub(super) fn modal_target(
     rows: &exact_scene::Rows<exact_scene::Invocation>,
     node: u32,
@@ -343,9 +346,24 @@ impl Dialogs {
         Some(())
     }
 
-    pub fn has_dialog_binding(&self, node: u32) -> bool {
-        self.roots.contains_key(&node)
-            || self.ids.contains_key(&node)
+    // Invokers resolve the first match in tree order within a scope.
+    #[cfg(exact_invokers)]
+    pub fn repeated_ids(&self) -> bool {
+        self.ids.len() != self.targets.len()
+    }
+
+    pub fn touches_dialog_binding(&self, node: u32, update: Option<&TextNode>) -> bool {
+        // When several nodes share an id, a reorder can change the first match.
+        let same_target = match update.and_then(|row| row.properties.string(StringProperty::Id)) {
+            Some(id) => id.with_str(|name| {
+                self.targets
+                    .get(name)
+                    .is_some_and(|nodes| nodes.len() == 1 && nodes.contains(&node))
+            }),
+            None => !self.ids.contains_key(&node),
+        };
+        !same_target
+            || self.roots.contains_key(&node)
             || self
                 .parts
                 .get(&node)
@@ -709,6 +727,12 @@ impl Dialogs {
         }
         for (&node, root) in &self.roots {
             let mut lines = Vec::new();
+            let menu = cfg!(exact_host_appkit)
+                && self.parts.get(&node).is_some_and(|(props, _)| {
+                    props
+                        .string(StringProperty::RoleTokens)
+                        .is_some_and(|role| role == "menu")
+                });
             let mut stack: Vec<_> = item_at(node)?.children.iter().copied().rev().collect();
             while let Some(child) = stack.pop() {
                 if self.roots.contains_key(&child) {
@@ -719,10 +743,20 @@ impl Dialogs {
                 let (part, destructive) = authored
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
+                let hides = root.popover
+                    && matches!(
+                        authored.and_then(|(props, _)| popover_target_cmd(props, child)),
+                        Some((target, "close" | "hide-popover")) if target == node
+                    );
                 if item.node.kind == Kind::Button as u32
                     || menus.openers.contains_key(&child)
                     || menus.actions.contains_key(&child)
                     || menus.dialogs.contains(&child)
+                    // A button with an image or two texts can lower to a pressable. It is
+                    // still a row of its AppKit menu.
+                    || cfg!(exact_host_appkit)
+                        && item.node.kind == Kind::Pressable as u32
+                        && (hides || menu)
                     // A styled button is drawn as a box and is still the alert's action.
                     || matches!(root.kind, 0 | 2)
                         && authored.is_some_and(|(props, pressed)| {
@@ -731,7 +765,7 @@ impl Dialogs {
                         })
                 {
                     let closes = if root.popover {
-                        matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
+                        hides
                     } else {
                         authored
                             .and_then(|(props, _)| close_id(props))

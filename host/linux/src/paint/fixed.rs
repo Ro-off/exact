@@ -1,29 +1,5 @@
 //! `position="fixed"` boxes, painted by the box that holds them.
 use super::*;
-use exact_scene::fixed::Fixed;
-use std::borrow::Cow;
-
-/// The children that `id` draws: its own, without the fixed boxes that another box draws,
-/// and the fixed boxes that it holds, each after the child that it is written in.
-pub(super) fn children<'a>(navigation: &Navigation, id: u32, own: &'a [u32]) -> Cow<'a, [u32]> {
-    let fixed = &navigation.fixed;
-    let involved = |f: &Fixed| f.path.first() == Some(&id) || f.holder() == Some(id);
-    if !fixed.iter().any(involved) {
-        return own.into();
-    }
-    let mut children = Vec::with_capacity(own.len() + fixed.len());
-    for &child in own {
-        let moved = |f: &Fixed| f.node == child && f.under().is_some();
-        if !fixed.iter().any(moved) {
-            children.push(child);
-        }
-        let held = fixed
-            .iter()
-            .filter(|f| f.holder() == Some(id) && f.under() == Some(child));
-        children.extend(held.map(|f| f.node));
-    }
-    children.into()
-}
 
 /// What `child` inherits from the boxes that it is written in, where `below` is what the box
 /// that draws it passes on. None if one of them is not displayed.
@@ -49,7 +25,10 @@ pub(super) fn inherit(
     }
     // The holder has passed on its own look. Take that of the boxes between them.
     for &id in fixed.path.iter().rev().skip(1) {
-        let node = &scene.item(id).filter(|_| !scene.display_none(id))?.node;
+        if scene.display_none(id) || navigation.hidden.contains(&id) {
+            return None;
+        }
+        let node = &scene.item(id)?.node;
         below.origin.0 += node.x;
         below.origin.1 += node.y;
         below.palette = below.palette.enter(view.companion, id);

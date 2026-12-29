@@ -359,6 +359,7 @@ def stage_module_guide(core, tracked):
         "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/documents/editor.contract",
+        "modules/schema/src/local/install/documents/text.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/microphone/clap-along.contract",
         "modules/schema/src/local/install/microphone/clap-along.ts",
@@ -377,6 +378,7 @@ def stage_module_guide(core, tracked):
         "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
         "apple/tool/tests/fixtures/sleep-probe/",
+        "apple/tool/tests/native_views/projector/",
     )
     for name in sorted(tracked):
         if name in guides or name.startswith(examples):
@@ -397,6 +399,7 @@ def stage_mac_sources(core):
         "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
+        "modules/packages/app-icon/swift/*.swift",
         "modules/packages/barcode-scanner/swift/*.swift",
         "modules/packages/maps/swift/*.swift",
         "modules/packages/clipboard/swift/*.swift",
@@ -404,6 +407,7 @@ def stage_mac_sources(core):
         "modules/packages/contacts/swift/Contacts.swift",
         "modules/packages/device/swift/*.swift",
         "modules/packages/dictionary/swift/*.swift",
+        "modules/packages/login-item/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/language-model/swift/*.swift",
         "modules/packages/local-auth/swift/*.swift",

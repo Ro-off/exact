@@ -23,7 +23,8 @@ fn links_whole_apps() -> bool {
 #[derive(Debug)]
 pub struct InteractivePreview {
     pub host: InteractiveHost,
-    pub omits_split: bool,
+    pub uses_split: bool,
+    pub reads_split: bool,
 }
 
 pub struct Resident;
@@ -86,10 +87,13 @@ impl Resident {
             }
             host => host?,
         };
-        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
-        let omits_split =
+        let uses_split =
             !plan.route_splits.is_empty() && !matches!(host, InteractiveHost::Standalone(_));
-        Ok(InteractivePreview { host, omits_split })
+        Ok(InteractivePreview {
+            host,
+            uses_split,
+            reads_split: plan.reads_split(),
+        })
     }
     fn prebuilt_host(
         app: &Path,
@@ -98,6 +102,8 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
+            Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
         let host = match check_swift(app, manifest, plan, map) {
@@ -131,11 +137,27 @@ impl Resident {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         }) =>
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
-        let (plan, map) = origin::compile(
-            &app.join("app.contract"),
-            origin::Target::Resident,
-            |errors| contract::format_compile_errors(&errors).into(),
-        )?;
+        let entry = app.join("app.contract");
+        let (plan, map) = origin::compile(&entry, origin::Target::Resident, |errors| {
+            let findings = errors
+                .into_iter()
+                .map(|error| {
+                    let mut finding = crate::failure::check_failed(
+                        format!("[{}] {}", error.id, error.message),
+                        &["exact", "check", "ios"],
+                    );
+                    let file = error.file.as_deref().unwrap_or(&entry);
+                    if let Ok(text) = fs::read_to_string(file) {
+                        finding.range = contract::edits::diagnostic_ranges(
+                            file.display().to_string(),
+                            &text,
+                        )(error.span);
+                    }
+                    finding
+                })
+                .collect();
+            Failure::Admission(findings)
+        })?;
         Ok((manifest, plan, map))
     }
     /// Whether the app draws a canvas, and what its host cannot do.
@@ -540,14 +562,24 @@ fn inspect(
             admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
+    let live_core = live && canvas.drawers.is_empty();
+    if !live_core && exact_core_plan::clipboard_writer_required(plan) {
+        let message = if canvas.drawers.is_empty() {
+            "The socket-driven iOS simulator has no clipboard writer for copyText, writeText or copyImage. Run the app with `exact dev ios` or build a standalone UIKit app."
+        } else {
+            "The iOS Canvas host has no clipboard writer for copyText, writeText or copyImage. Remove the Canvas drawer to copy from a UIKit app."
+        };
+        admission.push(message.into(), message.into());
+    }
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
+        classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
         // Only the host that a person runs links the player.
-        classify::unlinked_sounds(plan).filter(|_| !live || !canvas.drawers.is_empty()),
+        classify::unlinked_sounds(plan).filter(|_| !live_core),
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
@@ -556,7 +588,7 @@ fn inspect(
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
-        classify::unlinked_split_reader(plan),
+        classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
         classify::unlinked_reader(plan),
     ];

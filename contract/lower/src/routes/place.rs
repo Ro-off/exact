@@ -244,6 +244,19 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-confirm-leave") {
+            if !self.is_route(attrs)
+                || !attrs
+                    .iter()
+                    .any(|a| a.name == "navigationKey" && !a.written)
+            {
+                return err(
+                    "lower-confirm-leave",
+                    "Move `-exact-confirm-leave` to the content root of a component named by a route.",
+                    a.span,
+                );
+            }
+        }
         if let Some(a) = (attrs.iter().find(|a| a.name == "navigationBackDisplay")).filter(|_| {
             !root
                 && !self.is_route(attrs)
@@ -274,6 +287,15 @@ impl NavPlace {
                 format!("`navigationPresentation` is on a `{tag}` with no `navigationKey`, which is no route, so no host presents it: it is drawn in place, and on iOS what it draws at the screen's top sits under the status bar, where its buttons get no touches. A sheet is a route: write `navigationKey` (the entry's id, `${{e.id}}`) and `navigationPresentation` on the stack's child that draws this; or pass the id into this component and write `navigationKey` here beside it (`contract vocab edit-sheet`)"),
                 a.span,
             );
+        }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-detent-change") {
+            if !self.is_route(attrs) {
+                return err(
+                    "lower-attr-value",
+                    "Put -exact-detent-change on the keyed root of a sheet route",
+                    a.span,
+                );
+            }
         }
         let selection = attrs.iter().find(|a| a.name == "navigationSelectedDetent");
         if let Some(a) = attrs.iter().find(|a| a.name == "navigationDetentRequest") {

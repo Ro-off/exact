@@ -11,10 +11,10 @@ use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
-mod host_checks;
+pub(crate) mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{alternates, icon_rows, multiple_selects, selection_actions, sidebar_tabs};
+use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 pub(crate) use selected::{infer_selected_types, CheckedSelection};
 
@@ -414,10 +414,9 @@ fn compile_loaded_once(
             }
             Ok(())
         })
-        .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| selection_actions(&mut file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
-        .and_then(|()| icon_rows(&file, host))
         .and_then(|()| alternates(&file))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
@@ -687,7 +686,18 @@ fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
-    let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
+    let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if plan.publishes_handoff() {
+            if host.is_some_and(|target| target != "ios") || account {
+                return Err(invalid_manifest(
+                    "Use an ordinary iOS window host or remove handoff=true from the route.".into(),
+                    path,
+                ));
+            }
+            manifest
+                .handoff_origin()
+                .map_err(|why| invalid_manifest(why, &app_root.join("app.json")))?;
+        }
         if manifest.json["quiet_push_when_shown"] == true
             && !exact_module_schema::local::subscribes_to_push(plan)
         {
@@ -840,7 +850,7 @@ fn compile_loaded_once(
     let mut finalization_errors = None;
     const ACCOUNT_REFUSED: &str = "lower-account-admission";
     let mut finish_account = |plan: &mut Plan| {
-        finish(plan).map_err(|errors| {
+        finish(plan, true).map_err(|errors| {
             finalization_errors = Some(errors);
             contract_lower::LowerError {
                 id: ACCOUNT_REFUSED,
@@ -943,7 +953,7 @@ fn compile_loaded_once(
         if let Some(host) = host {
             manifest::auth::check_unsealed_headers(host, &file, &sources)?;
         }
-        finish(plan)
+        finish(plan, false)
     };
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {

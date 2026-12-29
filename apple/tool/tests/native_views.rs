@@ -153,7 +153,7 @@ extension SessionView {
     _ = frameNewNativeView(self, view, .zero)
     clipNativeViewCornersHook(self, id, layer)
     let isNative = isNativeViewHook(self, view)
-    retireNativeView(self, view)
+    retireNativeView(self, view, keepingDisplay: false)
     resetRecycledNativeView(self, view)
     disposeNativeViews(self)
     return isNative
@@ -167,7 +167,7 @@ extension SessionView {
 @inline(__always) private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView, keepingDisplay: Bool) {}
 @inline(__always) private func resetRecycledNativeView<T: UIView>(_: T, _: UIView) {}
 @inline(__always) private func disposeNativeViews<T: UIView>(_: T) {}
 "#,
@@ -314,11 +314,20 @@ enum SceneNativeEvent: UInt32 {
 struct TestError: Error {}
 
 final class MaskModule: ExactModule {
+  var refused = 0
   override class var views: [String: ExactNativeFactory] {
     [
       "masked": ExactNativeFactory(for: MaskModule.self) { _, props, events in
         if props["fail"] == "1" { throw TestError() }
         return MaskedInstance(props, events)
+      },
+      "empty": ExactNativeFactory(for: MaskModule.self) { module, _, events in
+        let instance = EmptyInstance(events: events)
+        instance.onDestroy = { module.refused += 1 }
+        return instance
+      },
+      "panel": ExactNativeFactory(for: MaskModule.self) { _, _, events in
+        PanelInstance(events: events)
       },
       "plain": ExactNativeFactory(for: MaskModule.self) { _, _, events in
         PlainInstance(events: events)
@@ -327,9 +336,22 @@ final class MaskModule: ExactModule {
   }
 }
 
+final class EmptyInstance: ExactNativeInstance {
+  var onDestroy: (() -> Void)?
+  override var viewController: UIViewController? { nil }
+  override func destroy() { onDestroy?() }
+}
+
 final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
   func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
-  private let surface = UIView()
+  // This probe runs without a window, so UIKit has no presented frame to snapshot.
+  private final class Surface: UIView {
+    override func snapshotView(afterScreenUpdates update: Bool) -> UIView? {
+      precondition(!update && superview != nil)
+      return UIView(frame: bounds)
+    }
+  }
+  private let surface = Surface()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
   init(_ props: [String: String], _ events: ExactNativeEvents) {
@@ -350,6 +372,21 @@ final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
   }
 }
 
+func embedsControllers(_: NativeMount.Type) -> Bool { true }
+
+final class PanelInstance: ExactNativeInstance {
+  final class Panel: UIViewController {
+    var moves: [String] = []
+    override func didMove(toParent parent: UIViewController?) {
+      super.didMove(toParent: parent)
+      moves.append(parent == nil ? "removed" : "added")
+    }
+  }
+  let panel = Panel()
+  override var viewController: UIViewController? { panel }
+  override func destroy() { panel.moves.append("destroyed") }
+}
+
 final class PlainInstance: ExactNativeInstance {
   private let surface = UIView()
   override init(events: ExactNativeEvents) { super.init(events: events) }
@@ -357,7 +394,8 @@ final class PlainInstance: ExactNativeInstance {
 }
 
 @MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {
-  tag == "masked" || tag == "plain" ? (MaskModule.self, tag) : nil
+  if tag == "lookup.empty" { return (MaskModule.self, "empty") }
+  return ["masked", "plain", "panel"].contains(tag) ? (MaskModule.self, tag) : nil
 }
 
 @main
@@ -474,8 +512,86 @@ struct ContainerMaskMain {
     check(instance.titleLengths == [1, 2], "expected UTF-16 lengths [1, 2], got \(instance.titleLengths)")
     setTitle(decomposed)
     check(mount.instance === instance && instance.titleLengths == [1, 2], "identical props must skip setProps")
-    mount.teardown()
+    let overlay = UIView(frame: container.bounds)
+    container.addSubview(overlay)
+    overlay.layer.zPosition = 2
+    instance.view.layer.zPosition = 2
+    mount.teardown(keepingDisplay: true)
+    check(mount.instance == nil && instance.view.superview == nil, "departure kept the native instance")
+    check(container.subviews.count == 2 && container.subviews.last === overlay,
+          "departure moved the native picture above the overlay")
+    let picture = container.subviews[0]
+    check(picture.layer.zPosition == 2 && picture.frame == instance.view.frame,
+          "departure changed the native picture's geometry")
+    check(!picture.isUserInteractionEnabled && picture.accessibilityElementsHidden,
+          "departure left the native picture interactive")
+    picture.removeFromSuperview()
+    setTitle(decomposed)
+    mount.instance!.view.isHidden = true
+    mount.teardown(keepingDisplay: true)
+    check(container.subviews == [overlay], "departure revealed a hidden native view")
 
+    func finishPlacement() async {
+      await withCheckedContinuation { done in
+        DispatchQueue.main.async { done.resume() }
+      }
+    }
+    let first = UIViewController()
+    let next = UIViewController()
+    let box = UIView(frame: container.bounds)
+    first.view.addSubview(box)
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 1, payload: "panel") { _, _ in }
+    let panel = (mount.instance as! PanelInstance).panel
+    mount.contain(in: nil)
+    check(box.subviews.isEmpty, "installed a view without a parent controller")
+    mount.contain(in: first)
+    await finishPlacement()
+    check(panel.moves == ["added"], "missing didMove after installing the child")
+    box.removeFromSuperview()
+    mount.contain(in: nil)
+    check(panel.parent === first && panel.view.superview === box, "a temporary detachment retired the child")
+    first.view.addSubview(box)
+    mount.contain(in: first)
+    await finishPlacement()
+    check(panel.moves == ["added"], "reattaching to the same page repeated containment")
+    next.view.addSubview(box)
+    mount.contain(in: next)
+    await finishPlacement()
+    check(first.children.isEmpty && panel.parent === next && panel.view.frame == box.bounds,
+          "the controller did not follow its container")
+    host.applied(false)
+    check(panel.moves == ["added", "removed", "added", "removed", "destroyed"]
+          && next.children.isEmpty && box.subviews.isEmpty, "rollback left a child mounted")
+
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 2, payload: "panel", accepted: true) { _, _ in }
+    mount.contain(in: next)
+    await finishPlacement()
+    let parked = (mount.instance as! PanelInstance).panel
+    let parking = UIView()
+    parking.addSubview(parked.view)
+    mount.teardown()
+    check(parked.parent == nil && parked.view.superview === parking,
+          "teardown must release the controller and leave a parked view in place")
+
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 3, payload: "panel", accepted: true) { _, _ in }
+    let retired = (mount.instance as! PanelInstance).panel
+    mount.contain(in: next)
+    mount.teardown()
+    await finishPlacement()
+    check(retired.moves == ["removed", "destroyed"], "a late didMove reached a retired child")
+
+    do {
+      try mount.configure(owner: owner, parent: box, node: 5, generation: 1, payload: "lookup.empty") { _, _ in }
+      check(false, "accepted a widget without a view or controller")
+    } catch let error as NativeViewRefusal {
+      check(error.description.contains("lookup.empty") && error.description.contains("viewController or view"),
+            "missing widget refusal must name the module and remedy")
+    } catch {
+      check(false, "wrong refusal for missing view")
+    }
+    host.applied(false)
+    check((host.module(MaskModule.self) as! MaskModule).refused == 1 && mount.events == nil,
+          "the refused instance must be destroyed once")
     let clock = host.module(MaskModule.self)!.context
     await clock.checkFrames(owner)
     print("NATIVE_CONTAINER_MASK_PASSED")
@@ -535,6 +651,10 @@ struct ContainerMaskMain {
     let seeded_teardown = mount_src.replacen(teardown_anchor, "", 1);
     let w1_teardown_bin = compile(&seeded_teardown, "w1-teardown-seed");
 
+    let did_move = "controller.didMove(toParent: owner)";
+    assert_eq!(mount_src.matches(did_move).count(), 1);
+    let incomplete = compile(&mount_src.replace(did_move, ""), "incomplete-child");
+
     let mut device = exact_apple_tool::simulator::Simulator::named("native-container-mask")?;
     let outcome = (|| -> exact_apple_tool::Result<()> {
         let run = |bin: &Path| {
@@ -552,6 +672,14 @@ struct ContainerMaskMain {
             "control container mask probe failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&control.stdout),
             String::from_utf8_lossy(&control.stderr)
+        );
+
+        let child = run(&incomplete)?;
+        let error = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            !child.status.success()
+                && error.contains("FAIL: missing didMove after installing the child"),
+            "missing didMove escaped containment check: {error}"
         );
 
         let w1_sync = run(&w1_sync_bin)?;
@@ -798,6 +926,7 @@ final class ProbeModule: ExactModule {
 }
 
 final class Panel: LocalProbe_ProbeView {
+  // This widget has no override var viewController.
   let control = PanelView()
   override var view: UIView { control }
   override func update(_ props: Props) throws { control.accessibilityLabel = props.label }
@@ -824,6 +953,14 @@ final class PanelView: UIView, UISceneDelegate {
     let product = build()?;
     let symbols = fs::read_to_string(product.bundle.with_file_name("symbols.txt"))?;
     let index = SymbolIndex::parse(&symbols)?;
+    for selector in [
+        "addChildViewController:",
+        "didMoveToParentViewController:",
+        "willMoveToParentViewController:",
+        "removeFromParentViewController",
+    ] {
+        assert!(!symbols.contains(selector), "plain view linked {selector}");
+    }
     for name in [
         "UIUpdateLink",
         "UIColorPickerViewController",
@@ -1145,4 +1282,45 @@ fn inline_tip() -> exact_apple_tool::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "registers scene accessories on an iPadOS 27 simulator"]
+fn projector() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::simulator::{simctl, Simulator};
+    use std::time::{Duration, Instant};
+
+    let app = tempfile::tempdir()?;
+    local_fixture::projector(app.path());
+    let name = format!("projector-{}", std::process::id());
+    let product =
+        exact_apple_tool::build::build_simulator_app(&name, &app.path().join("app.contract"))?;
+    let mut device = Simulator::accessory_pad(&name)?;
+    device.install(&product)?;
+    let documents = device.documents(&product)?;
+    device.start(&product, &[])?;
+    for (signal, power) in [
+        ("connect", "on"),
+        ("disconnect", "off"),
+        ("reconnect", "on"),
+        ("result", ""),
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !documents.join(signal).exists() {
+            assert!(Instant::now() < deadline, "waiting for {signal}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !power.is_empty() {
+            simctl(&[
+                "io",
+                &device.id,
+                "screenConfig",
+                "--display=external",
+                "power",
+                power,
+            ])?;
+        }
+    }
+    device.delete()
 }

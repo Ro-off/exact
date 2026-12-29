@@ -10,7 +10,8 @@ and vectors, and refuses a page with anything else.
 
 The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
 itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
-by `RasterKey::resample` on any thread. It says in `Vectors` what the build drew of each `svg`
+by `RasterKey::resample` on any thread. `Tiles::lacks` says when one that came after the page was
+lowered is near enough to lower it again. It says in `Vectors` what the build drew of each `svg`
 element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`). A host whose platform has a
 shaper gives it to layout with `BundledShaper::with_platform`, for what the bundled fonts do not have,
 and says with `Pictures::letter` what each glyph in the platform's fonts draws.
@@ -21,6 +22,9 @@ its layers and says when the GPU is `done`. It gives a submitted frame back with
 the next one takes no new memory. `apple/src/layers.rs` is such a host, for Core Animation. A
 window system that takes no textures is given whole frames, from `Renderer`.
 
+`Whole` is one frame of a page and of the boxes in it that move by themselves (D17). `again` finds
+what of the last frame only moved, and `Copier` copies that and stretches a page that is pulled.
+
 `apple/` is the archive that a Mac or iOS app with `"renderer": "uniform"` links (D11, D15).
 `include/Uniform.h` is all that the hosts call. Their side is `apple/uniform/Pages.swift`, with
 what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/Uniform.swift`.
@@ -29,6 +33,7 @@ what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/
 `android/` is the library that an Android app with the setting carries beside the engine's (D16).
 `android/hybrid/uniform.sh` builds it. The engine's side is `android/hybrid/src/flight/uniform.rs`,
 and the host's is `uniform/Uniform.kt`, which gives it pictures and draws its tiles on the page's canvas.
+`uniform/UniformScreen.kt` shows whole frames beneath that canvas, and says when it has to draw the page.
 
 `text/` holds the shaper that layout measures with, the rasterizer, and Inter 4.1 (SIL Open Font
 License), which stands behind Explain Sans and Extra. Those two and Exchequer Mono are in the
@@ -60,7 +65,7 @@ cargo test --manifest-path uniform/checks/Cargo.toml --test pixels -- --ignored
 
 To use a machine's own GPU, set `VK_DRIVER_FILES` to its driver's file after the first line.
 
-After a change to `page.wgsl`, the Linux tests name the new digest for
+After a change to `page.wgsl` or `copy.wgsl`, the Linux tests name the new digest for
 `checks/tests/vulkan.sha256`. If the picture was meant to change, draw the stored ones again with the
 software driver: run `EXACT_UNIFORM_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.

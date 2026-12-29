@@ -510,7 +510,7 @@ mod sets;
 pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, keep_language, Editors};
+pub(super) use fields::{editor, focused_node, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -551,7 +551,7 @@ impl Native {
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
         (self.kind != Kind::Text
-            || self.widget.is::<inline::Paragraph>() == inline::parts(c).is_some())
+            || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -585,8 +585,8 @@ impl Native {
         #[cfg(feature = "providers")] views: &views::Registry,
     ) -> Result<Self, String> {
         let applying: LazyCell<Rc<Cell<bool>>> = LazyCell::default();
-        let edit =
-            (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
+        let edit = (c.kind == Kind::Field)
+            .then(|| FieldEdit::new(c.target, serial.clone(), tx.clone(), mounts));
         let target = c.target;
         let motion = tx.clone();
         #[cfg(feature = "context-menus")]
@@ -649,9 +649,7 @@ impl Native {
             #[cfg(feature = "commands")]
             Kind::Select | Kind::Range => kept.as_ref().unwrap().widget(),
             #[cfg(feature = "commands")]
-            Kind::Checkbox | Kind::Switch => {
-                forms::input(c.kind, target, tx.clone(), applying.clone())
-            }
+            Kind::Checkbox | Kind::Switch => forms::input(c, tx.clone(), applying.clone())?,
             #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
@@ -660,7 +658,6 @@ impl Native {
                 let field = hints::new();
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
-                let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
                 let (weak, writes) = (Rc::downgrade(editor), applying.clone());
                 field.buffer().connect_insert_text(move |b, at, text| {
@@ -672,11 +669,7 @@ impl Native {
                     b.stop_signal_emission_by_name("insert-text");
                     b.insert(at, &text[..fits]);
                 });
-                field.buffer().connect_changed(move |b| {
-                    fields::keep_language(b);
-                    let (start, end) = b.bounds();
-                    changed(b.text(&start, &end, true).into());
-                });
+                editor.watch_buffer(&field.buffer(), applying.clone());
                 ScrolledWindow::builder()
                     .child(&field)
                     .has_frame(true)
@@ -725,7 +718,7 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                if inline::parts(c).is_some() {
+                if inline::needs_paragraph(c) {
                     inline::Paragraph::new(text, motion.clone()).upcast()
                 } else {
                     text.upcast()
@@ -761,11 +754,7 @@ impl Native {
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
-                let release = c
-                    .meta
-                    .mouse_press
-                    .then(|| aim::button_release(&button))
-                    .transpose()?;
+                let release = aim::button_release(&button, c)?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
@@ -816,11 +805,33 @@ impl Native {
                 Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
                 _ => None,
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
+            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+        }
+        #[cfg(feature = "commands")]
+        if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
+            if c.meta.hears_selection {
+                paragraph.report_selection(target, contacts);
+            }
         }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
+        if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
+            mounts.focus_ring(&widget);
+            let click = gtk4::GestureClick::new();
+            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            click.connect_pressed(|click, _, x, y| {
+                let Some(group) = click.widget() else { return };
+                let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
+                // A selectable label reports focusable even when it cannot take focus.
+                let mut path = std::iter::successors(hit, WidgetExt::parent);
+                let owner = path.find(|w| w.can_focus() && w.is_focusable());
+                if owner.as_ref() == Some(&group) {
+                    group.grab_focus();
+                }
+            });
+            widget.add_controller(click);
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
@@ -883,6 +894,9 @@ impl Native {
             glass::apply(group, c);
             if !rows::plain(c) {
                 group.imp().bound.set(true);
+            }
+            if c.meta.tab_index == Some(0) {
+                group.set_focusable(!c.hidden);
             }
             // What such an element holds can still tell it of the pointer.
             let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
@@ -1203,7 +1217,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .get_or_insert_with(|| {
+                            let tell = c.meta.has_select.then(|| edit.tell_formats());
+                            markdown::Editor::new(field, tell)
+                        })
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
@@ -1226,8 +1243,7 @@ impl Native {
             }
         } else if c.kind == Kind::Text {
             if let Some(text) = inline::label(w) {
-                text.set_text(&c.title);
-                text::apply(text, c);
+                text::show(text, c);
             }
             if let Some(paragraph) = w.downcast_ref::<inline::Paragraph>() {
                 paragraph.update(c);

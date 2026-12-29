@@ -114,16 +114,22 @@ pub struct Archive {
     pub text_size_limit: bool,
     /// Draw the lines of a text in a colour of their own.
     pub decoration_ink: bool,
+    /// Roll the digits of a numeric readout.
+    pub numerals: bool,
     /// Resolve the colour roles that follow `accent-color`.
     pub accent_roles: bool,
     /// Show the design in the modes of its axes.
     pub theme_modes: bool,
     /// Compute the colours that follow a dial while the app runs.
     pub dials: bool,
+    /// List the visits that are not on screen.
+    pub visit_visible: bool,
+    /// Whether a routed editor can defer a user move.
+    pub confirm_leave: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 22] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 25] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -144,9 +150,12 @@ impl Archive {
             (&mut self.text_language, "+text-language"),
             (&mut self.text_size_limit, "+text-size-limit"),
             (&mut self.decoration_ink, "+decoration-ink"),
+            (&mut self.numerals, "+numerals"),
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
+            (&mut self.confirm_leave, "+confirm-leave"),
+            (&mut self.visit_visible, "+visit-visible"),
         ]
     }
 
@@ -179,8 +188,11 @@ impl Archive {
             TEXT_LANGUAGE => self.text_language,
             TEXT_SIZE_LIMIT => self.text_size_limit,
             DECORATION_INK => self.decoration_ink,
+            NUMERALS => self.numerals,
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
+            CONFIRM_LEAVE => self.confirm_leave,
+            VISIT_VISIBLE => self.visit_visible,
             DIALS => self.dials,
             _ => true,
         }
@@ -247,6 +259,9 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
+/// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
+pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
+
 /// Fixed products only need the boxes that hold a `position="fixed"` one when a box can be fixed.
 pub const FIXED_BOXES: &str = "// fixed boxes\n";
 
@@ -270,6 +285,9 @@ pub const TEXT_FIT: &str = "// shrinking text\n";
 /// `-exact-allows-tightening` when a style sets one of them.
 pub const FACE_OPTIONS: &str = "// face options\n";
 
+/// Only a numeric readout needs a content transition.
+pub const NUMERALS: &str = "// numerals\n";
+
 /// Fixed products only carry a text's language when an element declares `lang`.
 pub const TEXT_LANGUAGE: &str = "// text language\n";
 
@@ -284,6 +302,12 @@ pub const RUN_ROOM: &str = "// room beside runs\n";
 
 /// Fixed products only keep a mode on each box when the design has axes.
 pub const THEME_MODES: &str = "// theme modes\n";
+
+/// Select the departure check for routed editors.
+pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
+
+/// Only an app that calls `visitVisible()` lists the visits that are not on screen.
+pub const VISIT_VISIBLE: &str = "// visible visits\n";
 
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.

@@ -44,13 +44,18 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "panes",
     "pointer",
     "press",
+    "quick-actions",
     "reader",
+    "restoration",
     "reveal",
     "scroll",
     "search",
     "select-wheel",
     "share-outcome",
+    "sheet-stops",
+    "spotlight",
     "title",
+    "url-result",
 ];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
@@ -510,10 +515,11 @@ fn origin_startup_declares_main_actor_isolation() {
 #[test]
 fn cover_saves_scroll_attachment_before_resize_without_inset_padding() {
     let applier = include_str!("../swift/ApplierApply.swift");
-    let (_, resize) = applier
-        .split_once("guard scroll.contentSize != size else { return }")
-        .unwrap();
-    let (before, _) = resize.split_once("scroll.contentSize = size").unwrap();
+    let before = part(
+        applier,
+        "guard scroll.contentSize != size",
+        "scroll.contentSize = size",
+    );
     let guard = concat!(
         "if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) { ",
         "positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil) }"
@@ -673,7 +679,9 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(
         raster.contains("pending.captured.subtree.contains(where: { removedSet.contains($0) })")
     );
-    assert!(raster.contains("guard !token.isCancelled, self.inFlightTokens[rowId] === token"));
+    assert!(raster.contains("let current = self.inFlightTokens[rowId] === token"));
+    assert!(raster.contains("current && !token.isCancelled"));
+    assert!(raster.contains("row.owner.matches(rowId, $0)"));
     assert!(raster.contains("self.shelf.envEpoch == expectedEpoch"));
     assert!(raster.contains("private func draftKey(for snap: RowRasterSnapshot) -> RowRasterKey"));
     assert!(painter.contains("case pushClip(rect: CGRect, cornerRadius: CGFloat)"));
@@ -709,7 +717,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let (_, legacy_tabs) = tabs
         .split_once("if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc)")
         .unwrap();
-    assert!(legacy_tabs.contains("barItems[idx].isEnabled = !spec.disabled"));
+    assert!(legacy_tabs.contains("barItems[idx]?.isEnabled = !spec.disabled"));
     assert!(tabs.contains("view.autoresizingMask = []"));
     assert!(tabs.contains("layer.removeFromSuperlayer()"));
     assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));
@@ -855,6 +863,19 @@ fn scene_activity_preserves_url_components_and_window_precedence() {
     let export = method(window, "func exportRestorationActivity");
     let probe = r#"
 import Foundation
+SPOTLIGHT
+let savedID = "a:7/notes?x=%20#café"
+var selections: [String] = []
+func appSpotlightRoute(_ id: String) -> String {
+  selections.append(id)
+  if id == "external" { return "//example.org" }
+  return id == savedID ? "/article/7" : "/"
+}
+func selection(_ value: Any) -> NSUserActivity {
+  let item = NSUserActivity(activityType: CSSearchableItemActionType)
+  item.userInfo = [CSSearchableItemActivityIdentifier: value]
+  return item
+}
 var cli: String?
 func argument(_ name: String) -> String? { name == "--url" ? cli : nil }
 final class AppDelegate {
@@ -883,11 +904,16 @@ final class ScreenController: UIViewController {
   var isPrimaryScene = false
   var restorationActivity: NSUserActivity?
   var sessions: [SessionView] = []
+  var soleSession: SessionView? { sessions.count == 1 ? sessions.first : nil }
+  var opened: [String] = []
+  func open(_ route: String) { opened.append(route) }
 }
 struct Window { let rootViewController: UIViewController? }
 struct SessionView {
   let window: Window?
   let session: UnsafePointer<UInt8>?
+  func syncWindowAuthFence() {}
+  func isWindowAtURL(_ path: String) -> Bool { false }
   func exportWindowRestorationActivity() -> NSUserActivity? {
     WindowHost().exportRestorationActivity(self)
   }
@@ -898,22 +924,25 @@ struct WindowHost {
     count = 1
     return ptr
   }
+  OPENING
   EXPORT
 }
-struct Scene {
+@MainActor struct Scene {
   var window: Window?
+  CONTINUE
   SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
+               other: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
                row: String? = nil,
                at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
-    let options = Options(userActivities: [activity].compactMap { $0 },
+    let options = Options(userActivities: [activity, other].compactMap { $0 },
                           urlContexts: urls.map { Context(url: URL(string: $0)!) }, row: row)
     CONNECT
     precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
@@ -925,16 +954,16 @@ struct Scene {
   }
   METHOD
   func check() {
+    let opening = WindowHost().openingActivity(
+      "/draft/1", webURL: URL(string: "https://example.org/draft/1"), reuse: true, epoch: 7)
+    precondition(!opening.isEligibleForHandoff, "window opening must stay local")
+    precondition(activityLocation(opening) == "/draft/1")
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     precondition(activityLocation(activity) == nil)
-    for (suffix, expected) in [
-      ("/workflows/r#job-j", "/workflows/r#job-j"),
-      ("/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202"),
-      ("?x=1&x=2#top", "/?x=1&x=2#top"),
-      ("", "/"),
-    ] {
-      activity.webpageURL = URL(string: "https://example.org" + suffix)
-      precondition(activityLocation(activity) == expected, "expected \(expected)")
+    for suffix in ["/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "?x=1&x=2#top", ""] {
+      let address = "https://example.org" + suffix
+      activity.webpageURL = URL(string: address)
+      precondition(activityLocation(activity) == address, "expected \(address)")
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
     precondition(activityLocation(activity) == "/window?x=2#state")
@@ -952,6 +981,7 @@ struct Scene {
         defer { screen.sessions = [] }
         return delegate.stateRestorationActivity(for: scene)!
       }
+      precondition(!saved.isEligibleForHandoff)
       precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
       connect(saved: saved) {
         precondition($0.rootedLaunch == rooted)
@@ -964,7 +994,7 @@ struct Scene {
     connect { roundTrip($0, rooted: false) }
     connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
-    connect([], activity, at: "/", restore: false)
+    connect([], activity, at: "https://example.org", restore: false)
     connect(row: "/review", at: "/review", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])
@@ -981,16 +1011,52 @@ struct Scene {
     connect(saved: nil, at: "/gallery?x=1#top")
     connect(["exact3:///"], saved: nil)
     connect(["callback:///done"], saved: nil)
+    connect(["exact3:///context"], selection(savedID), at: "exact3:///context", restore: false)
+    connect([], selection(42))
+    connect([], selection(""))
+    precondition(selections.isEmpty)
+    let invalid = selection("external")
+    invalid.webpageURL = URL(string: "https://example.org/bypass")
+    connect([], invalid)
+    activity.userInfo = ["exactUrl": "/window"]
+    connect([], activity, other: selection(savedID), at: "/article/7", restore: false) { screen in
+      precondition(!screen.rootedLaunch)
+      let delegate = Scene(window: Window(rootViewController: screen))
+      screen.sessions = [SessionView(window: nil, session: nil)]
+      delegate.scene(UIWindowScene(), continue: selection("deleted"))
+      delegate.scene(UIWindowScene(), continue: selection(savedID))
+      delegate.scene(UIWindowScene(), continue: invalid)
+      precondition(screen.opened == ["/", "/article/7"])
+    }
+    connect { screen in
+      let delegate = Scene(window: Window(rootViewController: screen))
+      delegate.scene(UIWindowScene(), continue: selection(savedID))
+      precondition(screen.location == "/article/7" && screen.restorationActivity == nil)
+    }
+    precondition(selections == ["external", savedID, "deleted", savedID, "external", savedID])
   }
 }
-Scene().check()
+MainActor.assumeIsolated { Scene().check() }
 precondition(!supportsWindowRestoration(UIViewController()))
 "#;
     let probe = probe
+        .replace(
+            "SPOTLIGHT",
+            &format!(
+                "{}\n{}",
+                include_str!("../spotlight/Spotlight.swift"),
+                include_str!("../spotlight/SceneSpotlight.swift")
+            ),
+        )
+        .replace(
+            "CONTINUE",
+            &method(delegate, "func scene(_ scene: UIScene, continue"),
+        )
         .replace("METHOD", &method(delegate, "private func activityLocation"))
         .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
         .replace("SUPPORT", support)
+        .replace("OPENING", &method(window, "func openingActivity"))
         .replace("EXPORT", &export)
         .replace("FALLBACK", fallback)
         .replace("CONNECT", connect);
@@ -1079,4 +1145,60 @@ fn swift_reads_sparse_tables_only_through_accessors() {
             );
         }
     }
+}
+
+#[test]
+fn reader_restoration_checks_the_fence_and_waits_for_placement() {
+    let app = include_str!("../swift/App.swift");
+    let host = include_str!("../restoration/RestoringWindowHost.swift");
+    let take = include_str!("../swift/ApplierTake.swift");
+    let ordered = |source: &str, steps: &[&str]| {
+        let mut rest = source;
+        for step in steps {
+            rest = rest
+                .split_once(step)
+                .unwrap_or_else(|| panic!("missing or early {step}"))
+                .1;
+        }
+    };
+    ordered(
+        part(
+            app,
+            "func sceneWillEnterForeground",
+            "func sceneDidDisconnect",
+        ),
+        &["syncWindowAuthFence()", "resumeRestoration(screen, scene)"],
+    );
+    ordered(
+        host,
+        &[
+            "guard super.restoreActivity(view, activity)",
+            "interval.prepareForReturn()",
+            "screen.restorationActivity != nil",
+            "screen.view.layoutIfNeeded()",
+            "syncWindowAuthFence()",
+            "host.interval.enter(",
+            "exact_session_restoration_ticket(session)",
+            "scene.extendStateRestoration()",
+            "scene.completeStateRestoration()",
+        ],
+    );
+    ordered(
+        take,
+        &[
+            "guard let raw = taken else",
+            "settleRestoration(self)",
+            "try apply(revision)",
+            "refuse(message)",
+            "if retry",
+            "else {",
+            "settleRestoration(self)",
+            "self.layoutIfNeeded()",
+            "applyListPlacementsHook(self)",
+            "self.acknowledgement = nil",
+            "if !tookOwnerLayout && !flushedButtonFaces",
+            "else if self.acknowledgement == nil",
+            "settleRestoration(self)",
+        ],
+    );
 }

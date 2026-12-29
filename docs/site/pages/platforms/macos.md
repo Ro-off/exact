@@ -42,11 +42,11 @@ The development copy keeps its data where the built app does, in `$HOME/Library/
 
 ## Window and system version
 
-In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`. In this example, each window leaves at least 320 by 420 points for content below the title bar.
+In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`, unless a named window's [entry in `named`](../windows.md#window-size-and-relaunch) sets its own. In this example, each window leaves at least 320 by 420 points for content below the title bar.
 
 Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
 
-Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
+The Mac host requires macOS 14.0 or later. Set `host.macos.minimumOS` to a later version if your app needs one. Omitting it targets macOS 14.0.
 
 Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
 
@@ -173,6 +173,30 @@ With `only`, the item takes the button's place. The window has no button, no gap
 With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.
 
 The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
+
+**Open at login.** On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+
+```contract
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      if current(login):
+        text login.status
+        button "Open at login" aria-checked=login.enabled press=toggle testId="toggle"
+        if login.status == "requiresApproval":
+          button "Review in System Settings" press=settings
+```
+
+When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
 
 ## Lay out a window with panes and a table
 
@@ -1419,7 +1443,7 @@ final class ExportModule: ExactModule {
 
 A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document. A lesson that has no name yet comes back if the app stops.
 
-Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
+Declare the document type in `app.json`. `type` is a reverse-DNS name that your app owns.
 
 ```json app.json
 {
@@ -1434,7 +1458,10 @@ Name one document type in `app.json`. `type` is a reverse-DNS name that your app
 ```
 
 ```text modules/lesson/module.contract
+type Reload = { revision: string, text: string }
+
 module:
+  stream restored: Reload latest-value
   async open() -> string
   async edit(text: string) -> string
   async addAudio() -> string
@@ -1455,6 +1482,11 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 
   private var lesson = Lesson()
   private var document: NSDocument?
+  private var changes: AsyncStream<Reload>.Continuation?
+
+  func restored(context: CallContext) -> AsyncStream<Reload> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { changes = $0 }
+  }
 
   func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
     document = try self.context.openDocument(self)
@@ -1486,6 +1518,7 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
       saved.audio[file.lastPathComponent] = file
     }
     lesson = saved
+    changes?.yield(Reload(revision: UUID().uuidString, text: lesson.text))
   }
 
   func snapshot() throws -> Lesson { lesson }
@@ -1503,10 +1536,15 @@ final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader 
 ```
 
 ```contract app.contract
-use open, edit, addAudio from "local/lesson"
+use open, edit, addAudio, Reload, restored from "local/lesson"
 
 component App:
   state body = ""
+  resource reload = restored() as shape Reload
+  task reflect key=reload.revision:
+    change(restore)
+  action restore:
+    body = reload.text
   mutation opened as shape string then show
   mutation edited as shape string
   mutation added as shape string
@@ -1551,7 +1589,13 @@ AppKit also autosaves a document that was never saved, media included, to a draf
 - If `read` throws, `openDocument` throws too. That draft stays for the next launch, and another call goes on without it.
 - A module that is only an `ExactDocumentWriter` keeps no draft.
 
-An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
+With a reader, **File → New** starts a fresh window on the same route with the module’s initial values. **Duplicate** opens the current edits and a separate copy of the media as an unsaved draft. Both commands expect the new window to call `openDocument` on mount. They leave recovered drafts for later. If the writer has the wrong type or the reader throws, the window keeps the request and any copied files until you retry or close it.
+
+**Revert to Saved** asks before calling `read(from:)` with the package on disk. Saves wait while the confirmation sheet is open. AppKit autosaves in place. After an autosave, Revert is disabled until the next edit and cannot restore an earlier manual save. Read into a temporary value so that an error leaves the edits intact. The example sends the new text to the page through `restored`. Each revision has a different ID so that reverting twice to the same text updates the field both times.
+
+For several package types, set `host.macos.document` to an array of those objects. Give each a distinct `type` and `extension`. Pass the matching writer and identifier together, for example `try self.context.openDocument(book, ofType: "org.example.book")`. The window uses that writer for every save. On mount, check `self.context.requestedDocumentType` to choose the same type as the window that requested New or Duplicate. Draft recovery takes the latest draft with that type’s extension.
+
+Opening a package from Finder is not supported.
 
 ## Known limits
 
