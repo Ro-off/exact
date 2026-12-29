@@ -514,7 +514,6 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
         ] {
             let missing = missing(host, call);
             let reads = match key {
-                "command.scrollBy.page" => host == AdmissionHost::UIKit || page,
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
                 "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
