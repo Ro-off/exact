@@ -4,6 +4,9 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/motion.rs"]
+mod motion;
+
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
 }
@@ -476,7 +479,7 @@ fn a_pinch_is_refused_with_what_windows_has() {
 #[test]
 fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -488,6 +491,8 @@ component App
         "horizontalSizeClass",
         "verticalSizeClass",
         "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
         "both placements",
         "exactViewport()",
     ] {
@@ -496,14 +501,32 @@ component App
 }
 
 #[test]
-fn the_rows_that_show_are_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\ncomponent App:\n  state words = [\"A\", \"B\"]\n  resource seen = exactGeometry(\"words\") as shape Seen\n  view:\n    list id=\"words\" virtualized=true height=80 estimated-item-height=40:\n      for word in words key=word:\n        text word\n",
-    ));
-    assert!(
-        why.contains("`visibleKeys`") && why.contains("`reachend`"),
-        "{why}"
+fn visible_keys_use_the_standard_window() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  state words = ["A", "B"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=80 estimated-item-height=40:
+      for word in words key=word:
+        text word
+"#;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
     );
+    // A decoded plan can bypass the compiler's check of the inner record.
+    let mut extra = plan(source);
+    let ty = extra.resources[0].ty;
+    let scroll = extra
+        .field(extra.type_(ty).fields.iter().next().unwrap())
+        .ty;
+    let port = extra.type_(scroll).elem.unwrap();
+    extra.types[port.0 as usize].fields.len = 2;
+    assert!(refused(&extra).contains("exactGeometry"));
+    let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
+    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
 }
 
 #[test]
@@ -1108,6 +1131,20 @@ fn a_canvas_needs_its_own_drawer() {
     let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
+    let keyboard = |mode| {
+        let page = plan(&format!(
+            r#"component App:
+  state typing = false
+  view:
+    canvas surface=meter() inputmode=(typing ? "{mode}" : "none") aria-label="Meter"
+"#
+        ));
+        admit(&page, &app)
+    };
+    assert_eq!(keyboard("text").unwrap(), Runner::Standard);
+    let errors = keyboard("email").unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("inputmode")));
+    assert!(refused(&view(r#"view inputmode="text""#)).contains("InputMode"));
     let canvas = plan(
         r#"component App:
   state failure = ""
@@ -1364,6 +1401,21 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
     );
+}
+
+#[test]
+fn a_picture_source_sends_its_header() {
+    let photo = |shape: &str, value: &str| {
+        plan(&format!(
+            "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
+        ))
+    };
+    let (app, _) = hello();
+    let image = photo("Image", "Bearer {token}");
+    assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
+    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
+    let secret = photo("Image", "Bearer {secret:token}");
+    assert!(admit(&secret, &app).is_err());
 }
 
 #[test]

@@ -20,6 +20,8 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
+
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
 pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
@@ -94,7 +96,6 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "command.hideWindow" => Some(HIDE_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
-        "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -137,6 +138,25 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
+pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
+    if list_geometry(plan) {
+        Ok(())
+    } else {
+        Err("Linux supplies only `scroll.visibleKeys` in `exactGeometry`. Remove other fields from the geometry shape.".into())
+    }
+}
+
+/// Linux can answer a geometry request from the measured rows alone.
+pub(super) fn list_geometry(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .filter(|r| plan.str(r.source) == "exactGeometry")
+        .all(|row| {
+            plan.type_(row.ty).fields.len == 1
+                && exact_core_plan::visible_rows(plan, &row).is_some()
+        })
+}
+
 /// Whether the window itself supplies each source. A surface's record is one of them where
 /// `surfaces` draw its canvases.
 pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
@@ -163,6 +183,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
+    if plan.has_pictures() {
+        protocol.push_str("-pictures");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
@@ -177,6 +200,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if shows_picker(plan) {
         protocol.push_str("-picker");
+    }
+    if exact_core_plan::uses_motion_results(plan) {
+        protocol.push_str("-ends");
     }
     if clock(app, plan) {
         protocol.push_str("-clock");
@@ -201,7 +227,8 @@ pub fn module_commands(app: &App, plan: &Plan) -> bool {
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
-                || sources.any(|name| matches!(name, "exactPage" | "exactViewport")));
+                || sources
+                    .any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")));
     }
     let _ = (app, plan);
     false
@@ -742,7 +769,7 @@ impl App {
             other_commands,
             ..
         } = interactions(plan, false);
-        let window = collection_commands
+        let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()
             || pointed_menus(plan);
@@ -752,6 +779,7 @@ impl App {
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}
                 _ => self_contained = false,
@@ -843,6 +871,32 @@ fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
     let [(runs, protocol), (without, plain)] = windows;
     assert!(runs && protocol.contains("-picker"), "{protocol}");
     assert!(!without && !plain.contains("-picker"), "{plain}");
+}
+
+#[test]
+fn an_action_that_awaits_a_motion_requires_a_presenter_that_reports_its_end() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.deck","name":"Deck"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let [awaits, plain] = ["motion(\"card\", then=next)", "away = false"].map(|command| {
+        let source = format!(
+            r#"component App:
+  state away = false
+  action next:
+    away = false
+  action grade:
+    away = true
+    {command}
+  view:
+    button "Grade" id="card" press=grade opacity=(away ? 0 : 1) transition="opacity 200ms"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        package_protocol(&app, &plan)
+    });
+    assert!(awaits.contains("-ends"), "{awaits}");
+    assert!(!plain.contains("-ends"), "{plain}");
 }
 
 #[test]

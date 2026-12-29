@@ -242,6 +242,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let key =
             rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
+            // WebKit reads this declaration directly. The binding still needs a slot
+            // for node checks, but contributes no native admission key.
+            if support::browser_only(&b) {
+                return (String::new(), None, 0, [0; 4]);
+            }
             let key = if look {
                 "table.looks".into()
             } else if switch_size {
@@ -542,7 +547,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
-        a.count_str(key, *n, true);
+        if !key.is_empty() {
+            a.count_str(key, *n, true);
+        }
     }
     a.count_str(
         "layout.typography-unlinked",
@@ -761,17 +768,23 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         }
         // The core sizes controls from schema metrics (LLP 1069.001).
-        let (button, button_box) = match name {
+        let (measured, button_box) = match name {
             Some("Control") => {
                 let button = sites::button(p, &n);
-                if !button
-                    && sites::progress(p, &n).is_none()
-                    && sites::form_control(p, &n).is_none()
-                    && !controls()
-                {
+                let form = sites::form_control(p, &n);
+                if !button && sites::progress(p, &n).is_none() && form.is_none() && !controls() {
                     a.count_str("layout.control-metrics", 1, true);
                 }
-                (button, false)
+                use exact_core::layout_seam::LayoutKind;
+                let fitted = uikit
+                    && match form {
+                        Some(LayoutKind::Switch) => true,
+                        Some(LayoutKind::Date) => {
+                            !node_bindings(p, &n).any(|b| b.is_prop(PropId::Multiple))
+                        }
+                        _ => false,
+                    };
+                (button || fitted, false)
             }
             Some("Pressable") => (false, sites::button_box(p, &n)),
             _ => (false, false),
@@ -993,8 +1006,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         let kind = BoxKind {
             text,
-            button,
-            control: name == Some("Control"),
+            unmeasured_control: name == Some("Control") && !measured,
             field: name == Some("TextInput"),
             image: name == Some("Image"),
             metadata: name == Some("Head"),
