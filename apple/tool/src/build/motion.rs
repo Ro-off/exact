@@ -95,22 +95,22 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 pub(super) fn timelines(plan: &exact_plan::Plan) -> (bool, bool) {
     use exact_core_plan::{binding_closed_values, paint::Timeline, BindingKey, Declaration};
     use exact_scene::motion::{VIEW_X, VIEW_Y};
+    use exact_schema::StyleId;
     let (mut named, mut view) = (false, false);
     for b in plan
         .bindings
         .iter()
-        .filter(|b| b.is_style(exact_schema::StyleId::AnimationTimeline))
+        .filter(|b| b.is_style(StyleId::AnimationTimeline) || b.is_style(StyleId::ViewTimelineName))
     {
         let known = binding_closed_values(plan, &b, |value| {
             let declaration = exact_core_link::parse_style(plan, &b, &value)?;
             for mode in declaration.in_modes() {
-                let Declaration::Timeline(Timeline::Consumer(id)) = mode else {
-                    continue;
-                };
-                match *id {
-                    VIEW_X | VIEW_Y => view = true,
-                    0 => (),
-                    _ => named = true,
+                match mode {
+                    Declaration::Timeline(
+                        Timeline::Consumer(VIEW_X | VIEW_Y) | Timeline::ViewName(1..),
+                    ) => view = true,
+                    Declaration::Timeline(Timeline::Consumer(1..)) => named = true,
+                    _ => (),
                 }
             }
             Some(())
@@ -119,11 +119,7 @@ pub(super) fn timelines(plan: &exact_plan::Plan) -> (bool, bool) {
             return (true, true);
         }
     }
-    let subject = plan.bindings.iter().any(|b| {
-        b.is_style(exact_schema::StyleId::ViewTimelineName)
-            && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
-    });
-    (named, view || subject)
+    (named, view)
 }
 
 /// One element can play an entry animation and paint an outer shadow. An exit

@@ -328,6 +328,25 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
         && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
 }
 
+// A subject need not animate itself. Keep its source if any animation
+// can read the name, including from a sibling through timeline-scope.
+fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
+    use exact_core_plan::{binding_closed_values, node_bindings};
+    plan.nodes.iter().any(|node| {
+        let can_match = |style, accepts: &dyn Fn(&str) -> bool| {
+            node_bindings(plan, &node).any(|b| {
+                b.is_style(style)
+                    && binding_closed_values(plan, &b, |v| {
+                        (!v.as_str().is_some_and(accepts)).then_some(())
+                    })
+                    .is_none()
+            })
+        };
+        can_match(StyleId::AnimationTimeline, &|s| s.trim() == name)
+            && can_match(StyleId::Animation, &active_text)
+    })
+}
+
 pub(super) fn timeline(
     p: &Plan,
     binding: &BindingsRow,
@@ -384,8 +403,8 @@ pub(super) fn timeline(
         }
         StyleId::ViewTimelineName => {
             Timeline::ViewName(match patch.rare.view_timeline_name.0.as_deref() {
-                Some(n) => key(n)?,
-                None => 0,
+                Some(n) if reads_view_timeline(p, n) => key(n)?,
+                _ => 0,
             })
         }
         StyleId::ViewTimelineAxis => {

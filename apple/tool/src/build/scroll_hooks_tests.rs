@@ -27,6 +27,8 @@ fn only_a_view_timeline_links_the_subject_geometry() {
         (r#""auto""#, false, false),
         (r#""--feed""#, true, false),
         (r#""auto" view-timeline="none""#, false, false),
+        (r#""auto" view-timeline="NONE""#, false, false),
+        (r#""--feed" view-timeline="--unused""#, true, false),
         (r#""--card" view-timeline="--card x""#, true, true),
         (r#""view()""#, true, true),
         (r#"(on ? "auto" : "view(x)")"#, true, true),
