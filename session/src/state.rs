@@ -16,6 +16,7 @@ mod replies;
 mod selection;
 pub(crate) mod streams;
 mod style;
+mod window;
 use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
 use exact_engine_api::{
@@ -283,6 +284,8 @@ pub(crate) struct State<E: Engine> {
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
+    /// Where an authored test keeps the `restore` states between its launches.
+    pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
@@ -394,6 +397,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authorization_counts: std::cell::Cell::new([0; 4]),
             work: vec![],
             test_work: None,
+            test_window: None,
             streams: BTreeMap::new(),
             stream_starts: (0., 0),
             browsers: BTreeSet::new(),
@@ -642,7 +646,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TakeRevision => {
                 Answer::Revision(self.engine.take_revision().map(|r| r.map(Box::new)))
             }
-            Op::Open(url) => Answer::Opened(self.engine.open(&url).map_err(Into::into)),
+            Op::Open(url) => {
+                let opened = self.engine.open(&url).map_err(Into::into);
+                self.open_window();
+                Answer::Opened(opened)
+            }
             Op::Url => Answer::Url(self.engine.url()),
             Op::StyleTrace { target, property } => {
                 return Ok(Answer::StyleTrace(self.style_trace(&target, &property)));

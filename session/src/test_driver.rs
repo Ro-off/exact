@@ -546,7 +546,12 @@ pub(super) struct Case {
 }
 
 impl Case {
-    pub(super) fn prepare(self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
+    pub(super) fn prepare(
+        self,
+        app: &AppPlan,
+        launch: &[Step],
+        platform: Option<&str>,
+    ) -> Result<Self, String> {
         let mut table = self.faults.lock();
         let plan = match app {
             AppPlan::Ordinary(plan, map) => {
@@ -576,6 +581,11 @@ impl Case {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
             let text = stored(plan, name, value, &at)?;
+            if launch::restored(plan, name) {
+                if let Some(why) = launch::starts_empty(plan, platform) {
+                    return Err(format!("{at} {why}"));
+                }
+            }
             let store = self
                 .settings
                 .as_ref()

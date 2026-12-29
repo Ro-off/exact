@@ -614,3 +614,139 @@ test "default":
         );
     }
 }
+
+const TABS: &str = r#"routes nav:
+  home "/" Home
+  other "/other" Other
+type Account = { state: string, subject: string, error: string }
+component App:
+  state tab = "" restore
+  state marks = [1, 2] restore
+  state units = "C" persist
+  action pick:
+    tab = "A"
+    marks = [3]
+    units = "F"
+    nav = go(nav, "/other")
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text tab
+      button "Pick" press=pick testId="pick"
+      button "Leave" press=leave testId="leave"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Other:
+  view:
+    text "Other" testId="other"
+"#;
+
+#[test]
+fn a_reload_keeps_the_restore_states_of_the_hosts_that_do() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), TABS).unwrap();
+    let test = |targets: &[&str], tab: &str, marks: &str| {
+        let steps = format!(
+            r#"test "a returning window":
+  tap "pick"
+  expect tree has "other"
+  reload
+  expect tree missing "other"
+  expect state tab == "{tab}"
+  expect state marks == {marks}
+  expect state units == "F"
+  reload
+  expect state tab == "{tab}"
+  tap "pick"
+  tap "leave"
+  expect state tab == ""
+  tap "pick"
+  reload
+  expect state tab == "{tab}"
+"#
+        );
+        std::fs::write(dir.0.join("app.test.contract"), steps).unwrap();
+        let names = targets.iter().map(ToString::to_string).collect();
+        let mut request = request(&dir.0, "app.test.contract");
+        if !targets.is_empty() {
+            request.args = [("target", Some(exact_op::Arg::Strings(names)))].into();
+        }
+        let out = crate::cli::authored_test(&request);
+        assert!(out.findings.is_empty(), "{targets:?} {:?}", out.findings);
+        assert!(out.text.contains("1 tests, 0 failed"), "{}", out.text);
+    };
+    test(&[], "A", "[3]");
+    test(&["web", "android"], "A", "[3]");
+    test(&["macos", "ios", "linux"], "", "[1, 2]");
+}
+
+#[test]
+fn a_stored_restore_state_opens_with_its_value() {
+    let limit = 16 * 1024;
+    let over = "x".repeat(limit - 1);
+    let source = TABS.to_owned()
+        + &format!(
+            r#"
+test "stored":
+  stored tab "B"
+  expect state tab == "B"
+  expect state marks == [1, 2]
+  reload
+  expect state tab == "B"
+  tap "leave"
+  expect state tab == ""
+test "another type":
+  stored tab 1
+test "too long":
+  stored tab "{over}"
+"#
+        );
+    let out = run_inline(&source);
+    assert_eq!(out.text, "3 tests, 2 failed", "{:?}", out.findings);
+    let rows = failures(&out);
+    assert!(rows[1].1[0].contains("type string"), "{rows:?}");
+    assert!(rows[2].1[0].contains("exceeds 16384 bytes"), "{rows:?}");
+}
+
+#[test]
+fn a_restore_state_belongs_to_the_account_that_chose_it() {
+    let source = TABS.replacen(
+        "  view:\n",
+        "  resource account = exactAccount() as shape Account\n  view:\n",
+        1,
+    );
+    let answer = |state, subject| {
+        format!(
+            r#"  answer call "exactAccount" with {{ "state": "{state}", "subject": "{subject}", "error": "" }}
+"#
+        )
+    };
+    let (signed_in, signed_out) = (answer("signed-in", "ann"), answer("signed-out", ""));
+    let source = source
+        + &format!(
+            r#"
+test "the same account":
+{signed_in}  tap "pick"
+  expect state tab == "A"
+  reload
+  expect state tab == "A"
+test "nobody":
+{signed_out}  tap "pick"
+  reload
+  expect state tab == ""
+test "stored":
+  stored tab "B"
+{signed_in}"#
+        );
+    let dir = Dir::fresh().unwrap();
+    let manifest = include_str!("../../../android/hybrid/tests/fixtures/account/app.json");
+    std::fs::write(dir.0.join("app.json"), manifest).unwrap();
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "3 tests, 1 failed", "{:?}", out.findings);
+    let rows = failures(&out);
+    assert!(rows[2].1[0].contains("signed-in account"), "{rows:?}");
+}

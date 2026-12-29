@@ -1270,6 +1270,55 @@ component App:
 }
 
 #[test]
+fn a_returning_record_waits_for_the_account_that_the_host_names_later() {
+    use exact_plan::Value;
+    let source = LIBRARY.replace(
+        "component App:",
+        r#"type Account = { state: string }
+component App:
+  resource account = exactAccount() as shape Account"#,
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let open = |app: &std::sync::Arc<ExactApp>| {
+        let mut window = CoreEngine::new_with_accounts(app.plan(), 1, host(600.)).unwrap();
+        window.attach_app(app.clone(), true, || {});
+        window.open("/").unwrap();
+        window
+    };
+    let selection = |window: &CoreEngine| window.slot_by_name("selection").cloned().unwrap();
+    // The sign-in of an app often calls `reset`, which raises the epoch of this process.
+    let mut first = open(&app);
+    app.broadcast_fence(1, "/".into());
+    assert!(first.sync_auth_fence());
+    first.set_window_account("ann");
+    first.act_by_name("first", &[]).unwrap();
+    let saved = first.export_nav_snapshot().unwrap();
+
+    // A process counts its epochs from zero. The page is refused, and the values still wait.
+    let later = ExactApp::new(contract::compile(&source).unwrap());
+    let mut again = open(&later);
+    assert!(again.restore_nav_snapshot(&saved).is_err());
+    let turn = again.next_turn_index();
+    again.set_window_account("");
+    assert_eq!(again.next_turn_index(), turn, "nobody was signed in before");
+    again.set_window_account("ann");
+    assert_eq!(selection(&again), Value::str("A"));
+
+    // A `reset` in this process ends what a window saved before it.
+    app.broadcast_fence(2, "/".into());
+    let mut stale = open(&app);
+    assert!(stale.restore_nav_snapshot(&saved).is_err());
+    stale.set_window_account("ann");
+    assert_eq!(selection(&stale), Value::str(""));
+
+    // An account name cannot stand for another one's record.
+    let mut other = open(&later);
+    let _ = other.restore_nav_snapshot(&saved);
+    other.set_window_account("an");
+    assert_eq!(selection(&other), Value::str(""));
+}
+
+#[test]
 fn reset_uses_the_initial_values_even_before_registration() {
     let app = ExactApp::new(contract::compile(LIBRARY).unwrap());
     let mut window = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();

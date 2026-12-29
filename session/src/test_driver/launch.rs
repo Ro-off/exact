@@ -1,7 +1,8 @@
 //! The settings, date, zone and locale an authored test launches with.
 use contract_syntax::{Span, Step};
+use exact_core_engine::CoreEngine;
 use exact_origin_state::time::WallTime;
-use exact_plan::{Plan, SlotsId, Value};
+use exact_plan::{Plan, SlotsId, Value, WINDOW_STATE_LIMIT};
 use exact_plan_observe::{
     decode, not_saved, restore, restore_windows, save, windows_bytes, PERSIST_LIMIT,
 };
@@ -11,7 +12,10 @@ use std::{collections::HashMap, sync::Mutex};
 #[derive(Default)]
 pub struct Settings {
     windows: bool,
+    keeps_window: bool,
     values: Mutex<HashMap<String, Saved>>,
+    /// The `restore` states of the window that a reload closed.
+    window: Mutex<Option<String>>,
 }
 
 enum Saved {
@@ -23,7 +27,36 @@ impl Settings {
     pub(super) fn new(platform: Option<&str>) -> Self {
         Self {
             windows: platform == Some("windows"),
+            keeps_window: keeps_window(platform),
             ..Self::default()
+        }
+    }
+
+    /// Give a window that opened its `restore` states: those from before a reload, or else those
+    /// that `stored` names. A record that the engine refuses leaves the declared values.
+    pub(crate) fn open(&self, engine: &mut CoreEngine) {
+        if let Some(record) = self.window.lock().unwrap().take() {
+            let _ = engine.restore_window_record(&record);
+        }
+        let plan = engine.plan();
+        let mut values = self.values.lock().unwrap();
+        let writes: Vec<_> = (plan.restoration_state.iter())
+            .filter_map(
+                |row| match values.remove(plan.str(plan.slot(row.slot).name))? {
+                    Saved::Json(text) => {
+                        let value = restore(plan, plan.slot(row.slot).ty, text.as_bytes())?;
+                        Some((row.slot, value))
+                    }
+                    Saved::Windows(_) => None,
+                },
+            )
+            .collect();
+        engine.settle_root_state(writes);
+    }
+
+    pub(crate) fn close(&self, engine: &CoreEngine) {
+        if self.keeps_window && engine.plan().has_restoration_state() {
+            *self.window.lock().unwrap() = engine.window_record();
         }
     }
 
@@ -72,12 +105,41 @@ impl exact_core_plan::RootSettings for Settings {
     }
 }
 
+/// Whether `name` is a root state declared `restore`.
+pub(super) fn restored(plan: &Plan, name: &str) -> bool {
+    let mut rows = plan.restoration_state.iter();
+    rows.any(|row| plan.str(plan.slot(row.slot).name) == name)
+}
+
+/// Why a window of this app on `platform` opens without a value for its `restore` states.
+pub(super) fn starts_empty(plan: &Plan, platform: Option<&str>) -> Option<String> {
+    if !keeps_window(platform) {
+        let host = platform.unwrap_or_default();
+        return Some(format!("sets a `restore` state, which starts from its declared value on {host}. Remove the line"));
+    }
+    let mut sources = plan.sources.iter();
+    let account = sources.any(|row| exact_plan::is_account_source(plan.str(row.name)));
+    account.then(|| "sets a `restore` state, which this app keeps for the signed-in account. Remove the line and sign in first".into())
+}
+
+/// Whether a window has its `restore` states again after a reload: a browser tab and an Android
+/// activity have, and so has a test for no platform.
+fn keeps_window(platform: Option<&str>) -> bool {
+    matches!(platform, None | Some("web" | "android"))
+}
+
 pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, String> {
+    let restored = restored(plan, name);
+    let limit = if restored {
+        WINDOW_STATE_LIMIT
+    } else {
+        PERSIST_LIMIT
+    };
     let row = plan
         .slots
         .iter()
-        .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
-        .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
+        .find(|s| (s.persist || restored) && s.owner.is_none() && plan.str(s.name) == name)
+        .ok_or_else(|| format!("{at} needs a root state declared with `persist` or `restore`"))?;
     let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
         let ty = plan.str(plan.type_(row.ty).name);
         return Err(format!("{at} needs a value of type {ty}"));
@@ -86,7 +148,9 @@ pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, 
         let why = exact_plan::mismatch(plan, &decoded, row.ty);
         return Err(format!("{at}: {why}"));
     }
-    save(plan, row.ty, &decoded).ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))
+    save(plan, row.ty, &decoded)
+        .filter(|text| text.len() <= limit)
+        .ok_or_else(|| format!("{at} exceeds {limit} bytes"))
 }
 
 pub(crate) fn time(launch: &[Step]) -> Result<Option<(WallTime, String)>, (Span, String)> {
