@@ -519,6 +519,28 @@ fn check_node_features(
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
+    if target != "macos" {
+        for name in exact_core_plan::MAC_WINDOW_CONTROLS {
+            if !exact_core_plan::calls_command(plan, name) {
+                continue;
+            }
+            let site = map.and_then(|map| {
+                let actions = (0..plan.actions.len() as u32).map(ActionsId);
+                map.call_sites(plan, actions, |op, id| {
+                    op.op == Opcode::Command && plan.str(id) == name
+                })
+                .into_iter()
+                .next()
+            });
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "contract-module-target-unsupported",
+                message: format!("Remove `{name}` on {target} or use it in a macOS entry."),
+                span: site.map_or_else(Span::default, |(_, span)| span),
+            });
+            error.file = site.map(|(path, _)| path.into());
+            errors.push(error);
+        }
+    }
 }
 
 pub(crate) fn check_saved_host_support(

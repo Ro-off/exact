@@ -97,16 +97,19 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
+    "setWindowOpacity",
+    "setWindowAlwaysOnTop",
+    "setWindowIgnoreMouseEvents",
+];
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
-    matches!(
-        name,
-        "hideWindow"
-            | "setWindowOpacity"
-            | "exitFullscreen"
-            | "requestFullscreen.window"
-            | PAGE_ZOOM_COMMAND
-    )
+    MAC_WINDOW_CONTROLS.contains(&name)
+        || matches!(
+            name,
+            "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
+        )
 }
 
 #[cfg(not(exact_core_no_std))]

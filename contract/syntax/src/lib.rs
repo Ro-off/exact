@@ -335,6 +335,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     // opacity, 0 to 1, as `BrowserWindow.setOpacity`. The Mac's; the web refuses it (a page
     // has no window to fade).
     "setWindowOpacity",
+    "setWindowAlwaysOnTop",
+    "setWindowIgnoreMouseEvents",
     // @ref LLP 1133.025 D4 — `hideWindow()`: the session's window is put away as a person's
     // close puts it away under `keepRunning` or a placed status item, the app still running,
     // as `BrowserWindow.hide`. The Mac's; a host or an app that cannot keep running refuses

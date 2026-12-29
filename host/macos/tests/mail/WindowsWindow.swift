@@ -1,4 +1,6 @@
 class PageApplication: NSApplication {
+  weak var keyForTest: NSWindow?
+  override var keyWindow: NSWindow? { keyForTest ?? super.keyWindow }
   var hiddenForTest = false
   override var isHidden: Bool { hiddenForTest }
 }
@@ -275,6 +277,24 @@ extension ExactMacAppDelegate {
     until("both windows visible") {
       [host, detail].allSatisfy { label("page", in: $0) == "visible live 0 idle" }
     }
+    guard let sibling = detail.window as? ExactWindow else { fatalError("missing sibling") }
+    app.keyForTest = sibling
+    // AppKit suspends animation ticks while the display sleeps.
+    let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    let other = sibling.overlayState
+    press("peek", in: host)
+    until("floating and fading") {
+      let state = window.overlayState
+      return state.floating && state.clickThrough && (asleep || state.opacity < 1)
+    }
+    let midway = window.alphaValue
+    if !asleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      precondition(midway > 0.25, "fade jumped to its destination")
+    }
+    press("restore", in: host)
+    until("replacement fade") { window.overlayState == (false, false, 1) }
+    precondition(sibling.overlayState == other)
+    app.keyForTest = nil
     let original = host.session
     press("hide", in: host)
     until("command-only hide") { keptWindow.active && window.alphaValue == 0.375 }
