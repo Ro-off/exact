@@ -361,7 +361,7 @@ component App:
         inputs: Some(vec!["keys".into()]),
         outputs: None,
     };
-    let mut midi = |state: &mut State<exact_core_engine::CoreEngine>, action| {
+    let midi = |state: &mut State<exact_core_engine::CoreEngine>, action| {
         let Answer::TestMidi(answer) = state.handle(Op::TestMidi(action)).unwrap() else {
             panic!("no MIDI answer")
         };
@@ -385,7 +385,20 @@ component App:
     assert_eq!(midi(&mut state, receive), Ok(true));
     assert_eq!(screen(&state)[0], "playing");
     let playing = state.checkpoint();
-    for (id, text) in [(playing, "playing"), (waiting, "waiting")] {
+    // The step is refused after it has stopped the sequence.
+    let unplug = TestMidi::Prefer {
+        state: None,
+        inputs: Some(Vec::new()),
+        outputs: None,
+    };
+    assert!(midi(&mut state, unplug).is_err());
+    assert_eq!(screen(&state)[0], "stopped");
+    let stopped = state.checkpoint();
+    for (id, text) in [
+        (stopped, "stopped"),
+        (playing, "playing"),
+        (waiting, "waiting"),
+    ] {
         assert!(matches!(
             state.handle(Op::Reopen(id)).unwrap(),
             Answer::Url(_)

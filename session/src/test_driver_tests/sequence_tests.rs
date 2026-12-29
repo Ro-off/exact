@@ -176,6 +176,7 @@ component App:
   state tracks: Track[] = []
   resource position = exactTransport() as shape Position
   derive late = position.anchorAt > 510
+  derive later = position.anchorAt > 6260
   action start:
     playing = true
   sequence click when playing:
@@ -185,7 +186,8 @@ component App:
 "#;
     for app in [clock, &beside_a_collection(clock)] {
         let dir = midi_app(app);
-        // Thirty periods of 500 / 30 ms add up to more than 500 in binary floating point.
+        // In binary floating point the last tick of each step comes after its end: thirty periods
+        // that are added up, and 323 * 2500 / 129.2.
         std::fs::write(
             dir.0.join("app.test.contract"),
             r#"test "whole periods"
@@ -194,6 +196,12 @@ component App:
   tap midi "keys" clock 150 500
   tap midi "keys" fa
   expect state late == true
+test "whole periods of a decimal tempo"
+  prefer midi.state granted midi.inputs "keys"
+  tap "start"
+  tap midi "keys" clock 129.2 6250
+  tap midi "keys" fa
+  expect state later == true
 test "too fast"
   prefer midi.state granted midi.inputs "keys"
   tap "start"
@@ -203,10 +211,11 @@ test "too fast"
         .unwrap();
         let outcome = exact_test(&dir.0, "app.test.contract");
         let cases = failures(&outcome);
-        assert_eq!(cases.len(), 2, "{outcome:?}");
+        assert_eq!(cases.len(), 3, "{outcome:?}");
         assert!(cases[0].1.is_empty(), "{cases:?}");
+        assert!(cases[1].1.is_empty(), "{cases:?}");
         assert!(
-            cases[1]
+            cases[2]
                 .1
                 .iter()
                 .any(|f| f.contains("tempo from 1 to 2500")),
@@ -238,6 +247,29 @@ fn a_reload_connects_the_ports_before_the_page_opens() {
         "{:?}",
         failures(&outcome)
     );
+}
+
+/// A handler that runs as the page opens reads the ports, too.
+#[test]
+fn a_reload_shows_the_ports_to_a_handler_of_the_opening_page() {
+    let app = NOTES
+        .replace(
+            "component App:",
+            "type Port = { id: string }\ntype Ports = { state: string, outputs: Port[] }\ncomponent App:\n  resource midi = exactMIDI() as shape Ports\n  state seen = \"\"\n  action look(width: number, height: number):\n    if seen == \"\":\n      seen = `${midi.state} ${midi.outputs.length}`",
+        )
+        .replace("  view:\n", "  view:\n    column resize=look:\n  ");
+    let dir = midi_app(&app);
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "opens with its ports"
+  prefer midi.state granted midi.outputs "synth"
+  reload
+  expect state seen == "granted 1"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{outcome:?}");
 }
 
 #[test]

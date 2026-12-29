@@ -562,14 +562,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestPreference { .. } | Op::TestViewport(..) => return Ok(self.configure_test(op)),
             Op::TestDeadline => return Ok(Answer::TestDeadline(self.test_schedule())),
             Op::TestMidi(ref action) => {
-                let result = self
-                    .require_test()
-                    .and_then(|()| self.engine.test_midi(action));
+                if let Err(why) = self.require_test() {
+                    return Ok(Answer::TestMidi(Err(why)));
+                }
+                let result = self.engine.test_midi(action);
                 if !matches!(action, crate::api::TestMidi::Sent { .. }) {
                     self.absorb(None);
-                    if result.is_ok() {
-                        self.journal_call(op);
-                    }
+                    // A refused one can have moved the ports and stopped the sequence.
+                    self.journal_call(op);
                 }
                 return Ok(Answer::TestMidi(result));
             }

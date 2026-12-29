@@ -80,7 +80,6 @@ fn tick(client: &Client, input: &str, bpm: f64, ms: f64) -> Result<(), String> {
             "`tap midi {input:?} clock {bpm} {ms}` needs a tempo from 1 to 2500 and at most 600000 ms"
         ));
     }
-    // Multiply first: a whole number of periods must end on the last tick exactly.
     let due = |tick: u32| f64::from(tick) * 2500. / bpm;
     let (mut next, mut passed) = (1, 0.);
     // A step of no length still needs the input that it names.
@@ -88,8 +87,9 @@ fn tick(client: &Client, input: &str, bpm: f64, ms: f64) -> Result<(), String> {
         let edge = ms.min(passed + BATCH_MS);
         advance(client, TestClock::Advance(edge - passed))?;
         let mut packets = Vec::new();
-        while due(next) <= edge {
-            packets.push((due(next) - edge, vec![0xf8]));
+        // The time of a tick that falls on the edge can be rounded to just after it.
+        while due(next) <= edge + 1e-6 {
+            packets.push(((due(next) - edge).min(0.), vec![0xf8]));
             next += 1;
         }
         let receive = TestMidi::Receive {
