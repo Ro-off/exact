@@ -646,14 +646,14 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         ("Hello", "ExactHello")
     );
 
-    manifest.name = "Plant Life".into();
-    let app = ProductNames::for_build(&manifest, false).unwrap();
-    assert_eq!(
-        (app.product.as_str(), app.module.as_str()),
-        ("Plant Life", "Plant_Life")
-    );
-    assert_eq!(app.bundle_dir(), "Plant Life.app");
-    assert_eq!(app.display_name, None);
+    for name in ["Symbols", "Charts", "Plant Life"] {
+        manifest.name = name.into();
+        let app = ProductNames::for_build(&manifest, false).unwrap();
+        assert_eq!(app.product, name);
+        assert_eq!(app.bundle_dir(), format!("{name}.app"));
+        assert_eq!(app.module, "ExactHost");
+        assert_eq!(app.display_name, None);
+    }
 
     let shared = ProductNames::for_build(&manifest, true).unwrap();
     assert_eq!(
@@ -666,7 +666,7 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let sanitized = ProductNames::for_build(&manifest, false).unwrap();
     assert_eq!(
         (sanitized.product.as_str(), sanitized.module.as_str()),
-        ("24x7 App", "_4x7_App")
+        ("24x7 App", "ExactHost")
     );
     assert_eq!(sanitized.display_name.as_deref(), Some("24x7: App"));
 
@@ -754,8 +754,8 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     local_manifest.json["short_name"] = "Foo Short".into();
     let resolved = ProductNames::for_build(&local_manifest, false)
         .unwrap()
-        .with_resolved_module(|m| matches!(m, "LocalFoo" | "LocalFooApp"));
-    assert_eq!(resolved.module, "LocalFooAppApp");
+        .with_resolved_module(|m| matches!(m, "ExactHost" | "ExactHostApp"));
+    assert_eq!(resolved.module, "ExactHostAppApp");
     let mut local_opts = super::publication::plist_options(
         "org.exact.localfoo",
         &resolved.product,
@@ -769,7 +769,7 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let local_xml = exact_apple_stamp::plist::render_info_plist(&local_opts);
     assert!(local_xml.contains("<key>CFBundleDisplayName</key><string>Foo Short</string>"));
     assert!(local_xml.contains(
-        "<key>UISceneDelegateClassName</key><string>LocalFooAppApp.SceneDelegate</string>"
+        "<key>UISceneDelegateClassName</key><string>ExactHostAppApp.SceneDelegate</string>"
     ));
 }
 
@@ -1151,18 +1151,23 @@ component App:
             linked("tabs/TabBarLayout.swift"),
             linked("tabs/TabBarHost.swift")
         );
+        let enabled = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        let sections = dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#);
+        let compact = dynamic_core || source.contains("compact-in(");
+        let separate = dynamic_core || source.contains("tabPlacement");
         assert_eq!(
-            linked("tabs/SidebarSections.swift"),
-            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
+            linked("tabs/TabPresentation.swift"),
+            dynamic_core || source.contains("tabBarPlacement")
         );
-        assert_eq!(
-            linked("tabs/SeparateTab.swift"),
-            dynamic_core || source.contains("tabPlacement")
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_tab_placement")),
-            linked("tabs/SeparateTab.swift")
-        );
+        assert_eq!(linked("tabs/SidebarSections.swift"), sections);
+        assert_eq!(linked("tabs/TabPages.swift"), sections || compact);
+        assert_eq!(linked("tabs/CompactTabs.swift"), compact);
+        assert_eq!(enabled("exact_compact_tabs"), compact);
+        assert_eq!(linked("tabs/SeparateTab.swift"), separate);
+        assert_eq!(enabled("exact_tab_placement"), separate);
+        let custom = dynamic_core || source.contains("sidebar-adaptable customizable");
+        assert_eq!(linked("tabs/CustomizableTabs.swift"), custom);
+        assert_eq!(enabled("exact_tab_customization"), custom);
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
@@ -1174,6 +1179,10 @@ component App:
                 ),
         )
     };
+    let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
+    assert!(selects(editable, false).0);
+    let compact = include_str!("../../../../apps/duo-lab/compact.contract");
+    assert!(selects(compact, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
     assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
