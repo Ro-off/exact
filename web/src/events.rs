@@ -844,11 +844,23 @@ fn runtime_for(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
     );
-    out.push_str(if multi {
-        "const t=row.event,id=t[1]?t.join(':'):t[0],seen=Object.hasOwn(n._events??={},id);n._events[id]=row.press;"
+    // A window scroll callback belongs to the list state the continuation replaces.
+    // Its own key leaves the continuation to install its callback.
+    let handoff = owned && hooks.window_scroll;
+    if multi {
+        out.push_str("const t=row.event,");
+        out.push_if(
+            handoff,
+            "own=t[1]==='Frame'&&windowLists.get(n)?.scrollRecord,",
+        );
+        out.push_str("id=");
+        out.push_if(handoff, "own?'window':");
+        out.push_str(
+            "t[1]?t.join(':'):t[0],seen=Object.hasOwn(n._events??={},id);n._events[id]=row.press;",
+        );
     } else {
-        "n._eventRun=row.press;"
-    });
+        out.push_str("n._eventRun=row.press;");
+    }
     let live = if retire { "!n._retired&&" } else { "" };
     if has(Attachment::Form) {
         let form_live = if retire { "&&!n._retired" } else { "" };
@@ -892,16 +904,11 @@ fn runtime_for(
         out.push_if(multi, "n._eventRun=row.press;");
         out.push_str("listEdge(n,row);return;}");
     }
-    let once = "if(n._eventAttached)return;n._eventAttached=true;";
-    let attach = choose(multi, "if(seen)return;", once);
-    // A continuation replaces the window's scroll callback. Only a scroll
-    // listener installed on the element itself counts as attached.
-    let attach = if owned && hooks.window_scroll && multi {
-        format!("if(row.event[1]!=='Frame'){{{attach}}}else if(!windowLists.get(n)?.scrollRecord){{{once}}}")
-    } else if owned && hooks.window_scroll {
-        format!("if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){{{attach}}}")
-    } else {
-        attach.to_owned()
+    let attach = match (multi, handoff) {
+        (true, true) => "if(seen&&!own)return;",
+        (true, false) => "if(seen)return;",
+        (false, true) => "if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){if(n._eventAttached)return;n._eventAttached=true;}",
+        (false, false) => "if(n._eventAttached)return;n._eventAttached=true;",
     };
     let call = choose(multi, "n._events[id]", "n._eventRun");
     let mut guard = String::new();
