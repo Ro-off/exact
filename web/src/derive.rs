@@ -116,6 +116,7 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
     let mut inputs = BTreeSet::new();
+    let mut parts = Vec::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
     let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
@@ -196,12 +197,24 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     i.op,
                     Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadItem | Opcode::LoadBound
                 );
-            inputs.insert(projected(&ops[at + 1..], value, collection));
+            let (value, part) = projected(&ops[at + 1..], value, collection);
+            if part.is_empty() {
+                inputs.insert(value);
+            } else {
+                parts.push((value, part));
+            }
         }
     }
     // A direct reader outside a cached derive needs the whole frame.
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
+    }
+    // A label can include both a field and its length. Comparing the field covers both.
+    for (mut value, part) in parts {
+        if !inputs.contains(&value) {
+            value.push_str(part);
+            inputs.insert(value);
+        }
     }
     Ok(inputs.into_iter().collect())
 }
@@ -279,7 +292,7 @@ fn check_read(plan: &Plan, id: u32) -> bool {
 
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
+fn projected(ops: &[Instruction], mut value: String, collection: bool) -> (String, &'static str) {
     let mut rest = ops;
     if value == "nav"
         && rest.first().is_some_and(|i| {
@@ -296,12 +309,12 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String
     }
     if let Some(i) = reads.next_if(|i| collection && i.op == Opcode::Call) {
         match Stdlib::from_wire(i.args[0] as u8) {
-            Some(Stdlib::Length | Stdlib::IsEmpty) => value.push_str("?.length"),
-            Some(Stdlib::First) => value.push_str("?.[0]"),
+            Some(Stdlib::Length | Stdlib::IsEmpty) => return (value, "?.length"),
+            Some(Stdlib::First) => return (value, "?.[0]"),
             _ => {}
         }
     }
-    value
+    (value, "")
 }
 
 // An instance slot needs only the key to find its value. Row reads
