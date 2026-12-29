@@ -1416,9 +1416,15 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[test]
 fn resource_usage_links_for_its_field_or_reload() {
-    for field in ["prefersReducedResourceUsage", "prefersReducedMotion"] {
+    for (field, ty) in [
+        ("prefersReducedResourceUsage", "bool"),
+        ("prefersReducedMotion", "bool"),
+        ("orientationAngle", "number"),
+        ("orientationType", "string"),
+        ("width", "number"),
+    ] {
         let plan = contract::compile(&format!(
-            "type Media = {{ {field}: bool }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
+            "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
         )).unwrap();
         for resident in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -1426,6 +1432,23 @@ fn resource_usage_links_for_its_field_or_reload() {
                 .unwrap();
             let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            let turn = field.starts_with("orientation");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_screen_turn")),
+                resident || turn
+            );
+            assert_eq!(crate::selection::fold_env(&plan), field != "width");
+            let mut sources = Vec::new();
+            own.link_screen_requests(
+                "exact_session_",
+                &mut String::new(),
+                &mut String::new(),
+                &mut sources,
+            )
+            .unwrap();
+            for file in ["SceneGeometry.swift", "ScreenOrientation.swift"] {
+                assert_eq!(sources.iter().any(|p| p.ends_with(file)), resident || turn);
+            }
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_resource_usage")),
                 resident || field == "prefersReducedResourceUsage"

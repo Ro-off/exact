@@ -148,8 +148,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -209,7 +209,13 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. On a phone
+Android uses the rotation and natural shape of the display. macOS uses the
+display that contains the window. A tall window on a wide, unrotated display
+still reports `"landscape-primary"` and 0.
+
+iOS reports the window scene’s interface orientation. As in Safari, on iPad
+the angles for landscape-primary, portrait-primary, landscape-secondary and
+portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone
 whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |

@@ -21,6 +21,19 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        if self.config.screen_turn || self.config.uikit.orientationlock {
+            let dir = crate::root().join("apple/screen-turn");
+            sources.push(dir.join("SceneGeometry.swift"));
+            registry.push_str("@MainActor func resampleScreen(_ view: SessionView) {\n");
+            if self.config.screen_turn {
+                sources.push(dir.join("ScreenOrientation.swift"));
+                registry.push_str("  view.scheduleViewportUpdate()\n");
+            }
+            if self.config.uikit.orientationlock {
+                registry.push_str("  syncOrientationLock(view)\n");
+            }
+            registry.push_str("}\n");
+        }
         return_if!(!self.config.wakelock && !self.config.uikit.orientationlock => Ok(()));
         reject_if!(prefix == "exact_worker_" =>
             "Screen requests need a main-thread UIKit session. Set apple.workerEngine to false in app.json.");

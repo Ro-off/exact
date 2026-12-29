@@ -101,6 +101,7 @@ final class WindowSource: NSObject {
     var result = WindowSample(scheme: scheme.reading)
     guard let window else { return result }
     result.scheme.read(fullscreen: fullscreen)
+    sampleOrientation(window, &result.scheme)
     // A hierarchy report carries raw edges and the scale for layout together.
     let zoom = readsNativeChain ? MacPageZoom() : pageZoom
     let display = readsScreen ? window.screen : nil
@@ -149,3 +150,5 @@ final class WindowSource: NSObject {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func macPageBeside<T>(_: T) -> NSView? { nil }
+
+@inline(__always) private func sampleOrientation<T>(_: NSWindow, _: inout T) {}

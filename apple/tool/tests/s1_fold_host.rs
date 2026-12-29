@@ -568,18 +568,36 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
         eprintln!("the resource usage trait requires the iOS 27 SDK");
         return;
     }
+    preference_probe(
+        &[
+            "swift/ViewportPreferences.swift",
+            "resource-usage/ResourceUsage.swift",
+            "tool/tests/navigation/ResourceUsageProbe.swift",
+        ],
+        "Reduced resource usage passed",
+    );
+}
+
+#[test]
+fn screen_turns_match_safari_on_phone_and_pad() {
+    preference_probe(
+        &[
+            "screen-turn/ScreenOrientation.swift",
+            "tool/tests/navigation/ScreenTurnProbe.swift",
+        ],
+        "Screen turns passed",
+    );
+}
+
+fn preference_probe(files: &[&str], expected: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let binary = tmp.path().join("ResourceUsageProbe");
+    let binary = tmp.path().join("PreferenceProbe");
     let compiled = Command::new("xcrun")
         .current_dir(repo_root().join("apple"))
         .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
         .args(["-swift-version", "5", "-target", &sim_target()])
-        .args([
-            "swift/ViewportPreferences.swift",
-            "resource-usage/ResourceUsage.swift",
-            "tool/tests/navigation/ResourceUsageProbe.swift",
-            "-o",
-        ])
+        .args(files)
+        .arg("-o")
         .arg(&binary)
         .output()
         .unwrap();
@@ -607,7 +625,7 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
     .unwrap();
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(
-        result.status.success() && stdout.contains("Reduced resource usage passed"),
+        result.status.success() && stdout.contains(expected),
         "{stdout}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

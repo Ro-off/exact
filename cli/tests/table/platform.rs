@@ -1160,7 +1160,7 @@ component App:
 
 /// `width` and `height` keep the refusal from being about the whole viewport.
 #[test]
-fn only_the_web_and_android_say_how_the_screen_is_turned() {
+fn graphical_hosts_say_how_the_screen_is_turned() {
     for field in ["orientationType: string", "orientationAngle: number"] {
         let source = |fields: &str| {
             format!("type Screen = {{ {fields} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.width}}`\n")
@@ -1180,14 +1180,14 @@ fn only_the_web_and_android_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android"].contains(&host) {
+            if ["web", "android", "ios", "macos"].contains(&host) {
                 assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
                 continue;
             }
             assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
             let message = &out.findings[0].message;
             assert!(
-                message.contains("Only the web and Android answer `orientationType` and `orientationAngle` so far.")
+                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
                     && message.contains("`width > height`"),
                 "{host}: {message}"
             );

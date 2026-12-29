@@ -3,7 +3,7 @@
 private let NSApp = NSView()
 private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
-private let readsScreen = false
+private let readsScreen = true
 private let readsNativeChain = false
 private let readsFullscreen = false
 private let readsScreenReader = true
@@ -31,6 +31,11 @@ struct ExactWindowFrames {
   _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 {
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
+  if let monitor = view.window?.screen ?? NSScreen.main {
+    let id =
+      monitor.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
+    precondition(display == displayOrientation(monitor.frame.size, CGDisplayRotation(id)))
+  }
   if hasScheme { view.schemes.append(dark) }
   precondition(hasReader, "the reader is known in the first report")
   readers.append(reader)
@@ -39,6 +44,12 @@ struct ExactWindowFrames {
 
 MainActor.assumeIsolated {
   _ = NSApplication.shared
+  let wide = CGSize(width: 1920, height: 1080)
+  let tall = CGSize(width: 1080, height: 1920)
+  for (turn, bits) in [2, 5, 11, 12].enumerated() {
+    let size = turn.isMultiple(of: 2) ? wide : tall
+    precondition(displayOrientation(size, Double(turn * 90)) == UInt32(bits) << 21)
+  }
   let system = NSView()
   system.addSubview(NSApp)
   let light = NSAppearance(named: .aqua)!
