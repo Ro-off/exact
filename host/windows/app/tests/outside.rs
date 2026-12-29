@@ -245,6 +245,9 @@ fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
         .iter()
         .any(|e| e.message.contains("fs.read")));
     package.grants.push("fs.read app:/data".into());
+    let mut invalid = package.clone();
+    invalid.id = "../another".into();
+    assert!(admit(&plan, &invalid).is_err());
     assert_eq!(admit(&plan, &package).unwrap(), Runner::Standard);
     let mut display = launch(Path::new("."), package, plan, None, || {});
     let shown = Rc::new(RefCell::new(Vec::new()));

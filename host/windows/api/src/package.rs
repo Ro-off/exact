@@ -142,6 +142,11 @@ struct Header {
 impl App {
     /// Check again once the script grants and native modules are known.
     pub fn check_id(&self, plan: &Plan) -> Result<(), String> {
+        if exact_core_plan::show_file_required(plan) && !valid_id(&self.id) {
+            return Err(
+                "Set a dotted app.id in app.json so showFile reads only this app's folder.".into(),
+            );
+        }
         if self.id == UNNAMED && keeps(self, plan) {
             return Err("Set app.id in app.json, so that what this app saves is its own.".into());
         }
