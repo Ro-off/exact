@@ -53,9 +53,9 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 }
 "#];
         hooks.scroll_timelines && !hooks.view_timelines => [r#"enum ViewTimeline {
-  init?(_: UInt32, _: UInt32, _: SessionView, _: Snapshot) { return nil }
+  init?(_: UInt32, _: UInt32, _: MotionViewSource?, _: SessionView, _: Snapshot) { return nil }
   var source: UInt32 { switch self {} }
-  func travel(_: CGRect, _: CGSize) -> (Double, Double) { switch self {} }
+  func progress(_: CGRect, _: CGSize, _: MotionTimeline) -> Double? { switch self {} }
 }
 "#];
         hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
@@ -119,7 +119,11 @@ pub(super) fn timelines(plan: &exact_plan::Plan) -> (bool, bool) {
             return (true, true);
         }
     }
-    (named, view)
+    let subject = plan.bindings.iter().any(|b| {
+        b.is_style(exact_schema::StyleId::ViewTimelineName)
+            && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
+    });
+    (named, view || subject)
 }
 
 /// One element can play an entry animation and paint an outer shadow. An exit

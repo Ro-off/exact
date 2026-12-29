@@ -704,8 +704,9 @@ fn main() {
     fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     let motion_table = read_table("tables/motion.json");
-    let (motion_rust, motion_swift) = codegen_motion::generate(&motion_table);
+    let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table);
     fs::write(out.join("motion.rs"), motion_rust).unwrap();
+    fs::write(out.join("ViewMotionWire.swift"), view_swift).unwrap();
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");

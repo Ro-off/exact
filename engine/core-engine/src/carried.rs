@@ -683,19 +683,28 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
-        .then(|| {
-            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
-            WireTimeline {
-                source: t.source,
-                horizontal: t.horizontal,
-                drag: t.drag,
-                scope: t.scope.to_vec(),
-                consumer: t.consumer,
-                range,
-                percent_mask,
-            }
-        });
+    let timeline = (t.view_name != 0
+        || t.source != 0
+        || !t.scope.is_empty()
+        || t.consumer != 0 && !enter.is_empty())
+    .then(|| {
+        let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+        WireTimeline {
+            view: (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
+                name: t.view_name,
+                horizontal: t.view_horizontal,
+                inset: t.view_inset.0,
+                percent_mask: t.view_inset.1,
+            }),
+            source: t.source,
+            horizontal: t.horizontal,
+            drag: t.drag,
+            scope: t.scope.to_vec(),
+            consumer: t.consumer,
+            range,
+            percent_mask,
+        }
+    });
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }

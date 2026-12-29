@@ -1009,6 +1009,20 @@ component App:
         assert!(android.contains("animation_timeline"), "{android}");
         assert!(emit_appkit(&p, false, false, true, false).is_err());
     }
+    let named =
+        plan(r#"--card" view-timeline="--card x 10% 4px" animation-range="entry 0% exit 100%"#);
+    admit_ios(&named, false).unwrap();
+    let links = emit_uikit(&named, false, false, true, false).unwrap();
+    for field in [
+        "ViewName(",
+        "ViewHorizontal(true)",
+        "ViewInset([1092616192, 1082130432], 1)",
+        "Range([0, 1120403456], 107)",
+    ] {
+        assert!(links.contains(field), "{field}");
+    }
+    assert!(emit_android(&named).is_err());
+    assert!(emit_appkit(&named, false, false, true, false).is_err());
     for value in ["scroll()", "view(10%)", "view(y 4px auto)"] {
         let error = admit_ios(&plan(value), false).unwrap_err();
         assert!(error.contains("animation_timeline"), "{error}");

@@ -38,6 +38,23 @@ pub(super) fn checks() -> String {
         range: [0., 16.],
         ..Default::default()
     };
+    let card = |code: u8, inset| {
+        let timeline = WireTimeline {
+            view: (code == 0).then_some(exact_scene::motion::WireViewSource {
+                name: 12,
+                horizontal: true,
+                percent_mask: 1,
+                inset,
+            }),
+            consumer: 12,
+            range: [0., 100.],
+            percent_mask: 3 | code << 2 | code << 5,
+            ..Default::default()
+        };
+        encode(&[fade.clone()], timeline)
+    };
+    let ranges = [0, 1, 2, 3].map(|code| card(code, [0., 0.]));
+    let inset = card(0, [10., 40.]);
     let food = encode(&[fade.clone()], range.clone());
     let mut responsive = fade.clone();
     responsive.stops[0].opacity = None;
@@ -266,6 +283,45 @@ pub(super) fn checks() -> String {
       root.syncMotionApply([7])
       opacity(row, 1)
       check(feed.delegate == nil, "a moved group kept its old scroller")
+      MotionHost.detach(from: root)
+    }}
+    do {{
+      let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+      strip.contentInsetAdjustmentBehavior = .never
+      strip.contentSize = CGSize(width: 600, height: 100)
+      strip.tag = 11
+      root.views[11] = strip
+      root.addSubview(strip)
+      tree.nodes[11] = ExactSceneNode(node: 11, generation: 1, width: 200, height: 100)
+      for (i, wire) in {ranges:?}.enumerated() {{
+        install(UInt32(i + 12), UILabel(), i == 0 ? 11 : 12, wire)
+      }}
+      tree.nodes[12]?.x = 300
+      root.syncMotionApply([12, 13, 14, 15])
+      MotionHost.attached(to: root)!.reduceMotionOverride = false
+      root.refreshMotionAppearance()
+      // Chromium, in cover, contain, entry and exit order. The subject also translates.
+      func sampleRanges(_ offset: CGFloat, _ expected: [CGFloat]) {{
+        strip.contentOffset.x = offset
+        for (i, value) in expected.enumerated() {{
+          let actual = root.views[UInt32(12 + i)]!.alpha
+          check(abs(actual - value) < 0.02, "range \(i) at \(offset) was \(actual), expected \(value)")
+        }}
+      }}
+      sampleRanges(100, [0, 0, 0, 0])
+      sampleRanges(150, [1/6, 0, 0.5, 0])
+      sampleRanges(250, [0.5, 0.5, 1, 0])
+      root.syncMotionApply([12])
+      sampleRanges(350, [5/6, 1, 1, 0.5])
+      sampleRanges(400, [1, 1, 1, 1])
+      tree.keyframeWires[12] = Array({inset:?}.utf8)
+      root.syncMotionApply([12])
+      sampleRanges(190, [50/240, 0, 0.5, 0])
+      sampleRanges(260, [0.5, 0.5, 1, 0])
+      tree.keyframeWires[12] = Array({ranges:?}[0].utf8)
+      tree.nodes[12]?.x = 350
+      root.syncMotionApply([12])
+      sampleRanges(450, [5/6, 1, 1, 0.5])
       MotionHost.detach(from: root)
     }}
     do {{

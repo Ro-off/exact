@@ -26,6 +26,8 @@ fn only_a_view_timeline_links_the_subject_geometry() {
     for (timeline, scroll, view) in [
         (r#""auto""#, false, false),
         (r#""--feed""#, true, false),
+        (r#""auto" view-timeline="none""#, false, false),
+        (r#""--card" view-timeline="--card x""#, true, true),
         (r#""view()""#, true, true),
         (r#"(on ? "auto" : "view(x)")"#, true, true),
     ] {

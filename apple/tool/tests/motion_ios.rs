@@ -133,6 +133,7 @@ component App
     column timeline-scope="--swipe"
       scroll height=100 scroll-timeline="--swipe x"
         text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
+        box view-timeline="--card x 10% 4px" animation="fade 1s linear both" animation-timeline="--card" animation-range="entry 0% entry 100%"
       box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe"
 "#).unwrap();
     exact_apple_tool::admit_ios_plan(&plan, &repo_root().join("apps/hello"), false).unwrap();

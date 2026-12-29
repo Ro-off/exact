@@ -650,6 +650,49 @@ component App
     }
 
     #[test]
+    #[cfg(not(exact_host_appkit))]
+    fn a_named_card_and_child_share_geometry_but_have_independent_ranges() {
+        let plan = compile(
+            r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    scroll height=200:
+      column testId="card" view-timeline="--card x 10% 4px" animation="fade 1s linear both" animation-timeline="--card" animation-range="entry":
+        text "Caption" testId="child" animation="fade 1s linear both" animation-timeline="--card" animation-range="exit"
+"#,
+        );
+        let host = HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        };
+        let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+        let mut snapshot = Snapshot::default();
+        engine.open("/").unwrap();
+        apply_next(&mut engine, &mut snapshot);
+        let [card, child] = ["card", "child"].map(|id| {
+            let node = find_by_test_id(&mut engine, id);
+            let (_, wire) = snapshot.row::<KeyframeAnim>(node).unwrap();
+            exact_scene::motion::decode_base64_wire(wire)
+                .unwrap()
+                .timeline
+                .unwrap()
+        });
+        let source = card.view.unwrap();
+        assert!(source.horizontal);
+        assert_eq!((source.inset, source.percent_mask), ([10., 4.], 1));
+        assert_eq!(source.name, card.consumer);
+        assert_eq!(source.name, child.consumer);
+        assert_eq!((card.percent_mask, child.percent_mask), (75, 111));
+    }
+
+    #[test]
     fn a_drag_timeline_of_none_leaves_the_scroll_timeline_of_its_element() {
         for styles in [
             r#"scroll-timeline="--feed x" -exact-drag-timeline="none""#,
