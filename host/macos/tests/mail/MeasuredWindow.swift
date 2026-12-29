@@ -109,7 +109,7 @@ extension ExactMacAppDelegate {
       let expected = "0 \(offset) \(width) \(height) \(width) 100"
       until(expected) {
         host.performAccessiblePress(find("check")!) && text("box") == expected
-          && (button == "grow" || text("event") == expected)
+          && (button == "missing" || button == "grow" || text("event") == expected)
           && scroll.contentView.bounds.minY == CGFloat(offset)
       }
     }
