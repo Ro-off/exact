@@ -239,7 +239,7 @@ pub fn transitive_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<false>(plan, code)
+    dependencies::<false>(plan, code, SmallSet::<u32, 8>::default())
 }
 
 /// Follow the calculations that supply an expression, including settled
@@ -248,15 +248,37 @@ pub fn input_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<true>(plan, code)
+    dependencies::<true>(plan, code, SmallSet::<u32, 8>::default())
+}
+
+/// Dependencies already checked for one plan and one predicate.
+#[derive(Default)]
+pub struct CheckedInputs(SmallSet<u32, 8>);
+
+impl CheckedInputs {
+    /// Follow every input of this body that earlier checks did not cover.
+    pub fn check(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mut allowed: impl FnMut(Instruction) -> bool,
+    ) -> bool {
+        // A short walk can mark inputs it never visits. Keep only completed walks.
+        let mut seen = core::mem::take(&mut self.0);
+        if !dependencies::<true>(plan, code, &mut seen).all(|step| step.is_ok_and(&mut allowed)) {
+            return false;
+        }
+        self.0 = seen;
+        true
+    }
 }
 
 fn dependencies<'a, const INPUTS: bool>(
     plan: &'a Plan,
     code: &'a [u8],
+    mut seen: impl core::borrow::BorrowMut<SmallSet<u32, 8>> + 'a,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
     let mut bodies = SmallStack::<crate::Code, 8>::default();
-    let mut seen = SmallSet::<u32, 8>::default();
     let mut current = instructions_of(crate::CodeSlice::borrowed(code));
 
     core::iter::from_fn(move || loop {
@@ -266,6 +288,7 @@ fn dependencies<'a, const INPUTS: bool>(
         };
         let Ok(ins) = &next else { return Some(next) };
         let id = ins.args[0] as u32;
+        let seen = seen.borrow_mut();
         if INPUTS && ins.op == Opcode::LoadSlot {
             if let Some(slot) = plan.slots.get(id as usize) {
                 if slot.owner.is_some() && seen.insert(plan.derives.len() as u32 + id) {
@@ -1011,6 +1034,33 @@ mod tests {
         assert_eq!(js_number_expr(f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::INFINITY), "Infinity");
         assert_eq!(js_number_expr(f64::NEG_INFINITY), "(-Infinity)");
+    }
+
+    #[test]
+    fn only_completed_checks_can_skip_an_input() {
+        let mut builder = PlanBuilder::new(0, 1);
+        let ty = builder.primitive(TypeKind::Number);
+        let body = builder.constant(&crate::Value::Number(1.0));
+        let input = builder.derive("input", ty, body);
+        let mut read = Asm::new();
+        read.load_derive(input);
+        let code = read.finish();
+        let plan = builder.finish().unwrap();
+        for allowed in [false, true] {
+            let mut checked = CheckedInputs::default();
+            let mut visits = 0;
+            for _ in 0..2 {
+                let valid = checked.check(&plan, &code, |step| {
+                    if step.op != Opcode::Number {
+                        return true;
+                    }
+                    visits += 1;
+                    allowed
+                });
+                assert_eq!(valid, allowed);
+            }
+            assert_eq!(visits, if allowed { 1 } else { 2 });
+        }
     }
 
     #[test]

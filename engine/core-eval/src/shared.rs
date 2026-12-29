@@ -3,11 +3,12 @@
 //!
 //! Fixed products with no eligible body link [`op::load_derive`] and omit the cache.
 use super::*;
+use exact_plan::bytecode::CheckedInputs;
 
 /// Only a body with its own call or callback warrants a lookup. Follow its
 /// inputs through lazy component arguments, which can refuse navigation.
-fn candidate(plan: &Plan, derive: u32) -> bool {
-    use exact_plan::bytecode::{input_instructions, instructions};
+fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
+    use exact_plan::bytecode::instructions;
     use Opcode::*;
     let Option::Some(row) = plan.unsettled_body(derive) else {
         return false;
@@ -16,15 +17,11 @@ fn candidate(plan: &Plan, derive: u32) -> bool {
     if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
         return false;
     }
-    let mut steps = input_instructions(plan, &code);
-    steps.all(|step| {
-        let Ok(step) = step else { return false };
-        match step.op {
-            Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
-            LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
-            | CallActionProp => false,
-            _ => true,
-        }
+    checked.check(plan, &code, |step| match step.op {
+        Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
+        LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
+        | CallActionProp => false,
+        _ => true,
     })
 }
 
@@ -80,7 +77,7 @@ pub fn shares(plan: &Plan) -> bool {
         && readers(plan)
             .iter()
             .enumerate()
-            .any(|(i, v)| v.is_none() && candidate(plan, i as u32))
+            .any(|(i, v)| v.is_none() && candidate(plan, i as u32, &mut CheckedInputs::default()))
 }
 
 #[cfg(exact_shared_derives)]
@@ -99,15 +96,15 @@ mod cache {
 
     /// Eligibility is fixed for the session, even when a guard changes its reads.
     #[derive(Default)]
-    pub struct Shareable(RefCell<Vec<Option<bool>>>);
+    pub struct Shareable(RefCell<(Vec<Option<bool>>, CheckedInputs)>);
 
     impl Shareable {
         fn get(&self, plan: &Plan, derive: u32) -> bool {
-            let mut found = self.0.borrow_mut();
+            let (found, checked) = &mut *self.0.borrow_mut();
             if found.is_empty() {
                 *found = readers(plan);
             }
-            *found[derive as usize].get_or_insert_with(|| candidate(plan, derive))
+            *found[derive as usize].get_or_insert_with(|| candidate(plan, derive, checked))
         }
     }
 
