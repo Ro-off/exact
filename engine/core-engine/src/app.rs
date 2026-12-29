@@ -952,6 +952,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut text = String::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
+            // An empty line leaves this slot at the next launch's default.
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            if !session.window_choice(row.slot) {
+                text.push('\n');
+                continue;
+            }
             text.push_str(self.plan.str(slot.name));
             text.push('=');
             exact_plan_observe::encode(session.slot(row.slot)?, &mut text);
@@ -969,8 +975,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut writes = Vec::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
-            let value = lines
-                .next()?
+            let line = lines.next()?;
+            if line.is_empty() {
+                continue;
+            }
+            let value = line
                 .strip_prefix(self.plan.str(slot.name))?
                 .strip_prefix('=')?;
             writes.push((

@@ -118,6 +118,10 @@ impl RootSettings for Account {
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         write(self.key(plan, id), plan, id, value)
     }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        set(self.key(plan, id), None);
+    }
 }
 
 impl RootSettings for Preferences {
@@ -132,6 +136,13 @@ impl RootSettings for Preferences {
         };
         write(key, plan, id, value)
     }
+
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        if let Some(key) = self.key(plan, id) {
+            set(key, None);
+        }
+    }
 }
 
 fn write(key: CFString, plan: &Plan, id: SlotsId, value: &Value) {
@@ -139,12 +150,16 @@ fn write(key: CFString, plan: &Plan, id: SlotsId, value: &Value) {
         return log(&not_saved(plan.str(plan.slot(id).name)));
     };
     let value = CFString::new(&text);
-    // SAFETY: Both immutable strings live through Set. Preferences schedules
-    // the disk write so a UI turn never forces a synchronous flush.
+    set(key, Some(&value));
+}
+
+fn set(key: CFString, value: Option<&CFString>) {
+    // SAFETY: The strings live through Set. Null removes the preference.
+    // Preferences schedules the disk write off the UI turn.
     unsafe {
         CFPreferencesSetAppValue(
             key.as_concrete_TypeRef(),
-            value.as_CFTypeRef(),
+            value.map_or(std::ptr::null(), |text| text.as_CFTypeRef()),
             kCFPreferencesCurrentApplication,
         );
     }

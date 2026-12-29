@@ -56,3 +56,24 @@ fn while_busy(later: Option<Value>) {
     assert!(reopened.load(&plan, id).as_ref() == Some(&expected));
     assert!(waiting.as_ref() == Some(&expected));
 }
+
+#[test]
+fn forget_removes_the_file_after_pending_writes() {
+    let plan = contract::compile(
+        "component App:\n  state label = \"C\" persist\n  view:\n    text label\n",
+    )
+    .unwrap();
+    let id = SlotsId(0);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Folder::open(dir.path().into()).unwrap().unwrap();
+    let open = || Settings::open(&folder, |_| {}).unwrap();
+    open().save(&plan, id, &Value::str("F"));
+    let store = open();
+    let path = store.path(&plan, id);
+    assert!(path.exists());
+    store.save(&plan, id, &Value::str("K"));
+    store.forget(&plan, id, &Value::str("C"));
+    drop(store);
+    assert!(!path.exists());
+    assert_eq!(open().load(&plan, id), None);
+}

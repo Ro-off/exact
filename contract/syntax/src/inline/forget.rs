@@ -96,7 +96,7 @@ fn initial(state: &str, span: Span, c: &Component, action: &Action) -> Result<Ex
             format!("`forget` removes a kept value; `{}` declares no state `{state}`. Name a state that says `persist`", c.name),
         );
     };
-    if !c.persists(state) {
+    if !c.persist.iter().any(|entry| entry.name == state) {
         return refuse(
             "syntax-forget-target",
             format!(

@@ -228,7 +228,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut previous_locale = None;
         #[cfg(exact_locale_choice)]
         let mut locale_choice = None;
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         let mut forgotten = Vec::new();
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
@@ -324,7 +324,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_list_selection)]
                 opened,
                 mut writes,
-                #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
                     forgotten: removed,
                 mut journal,
                 mut demands,
@@ -343,7 +343,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 result,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
             {
                 forgotten = removed;
             }
@@ -1391,6 +1391,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 *last = args;
             }
         }
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
+        forgotten.retain(|(id, initial)| state.graph.slots[id.0 as usize].value == *initial);
+        #[cfg(all(
+            exact_restoration_state,
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_forget)
+        ))]
+        state.record_window_choices(&self.plan, &written, &forgotten);
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             #[cfg(exact_locale_choice)]
@@ -1399,18 +1407,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, slot, &tag);
                 }
             }
-            #[cfg(not(exact_core_product))]
-            {
-                // A later assignment of another value is a choice, which is saved.
-                forgotten
-                    .retain(|(id, initial)| state.graph.slots[id.0 as usize].value == *initial);
-                for (id, initial) in &forgotten {
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            for (id, initial) in &forgotten {
+                if self.plan.slot(*id).persist {
                     store.forget(&self.plan, *id, initial);
                 }
             }
             for &id in &written {
                 let row = self.plan.slot(id);
-                #[cfg(not(exact_core_product))]
+                #[cfg(any(not(exact_core_product), exact_forget))]
                 if forgotten.iter().any(|(forgotten, _)| *forgotten == id) {
                     continue;
                 }

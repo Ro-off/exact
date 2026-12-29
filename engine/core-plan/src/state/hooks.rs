@@ -16,11 +16,38 @@ pub use geometry::{geometry_record, Geometry, RangeReader};
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
-    /// Remove the saved value, after `forget` gave the slot its `initial` value. Until the app
-    /// closes, `load` gives its other windows `initial`. A host without this refuses `forget`
-    /// when it admits a plan.
-    #[cfg(not(exact_core_product))]
+    /// Remove the saved value. Shared settings pass `initial` to the other open windows.
+    #[cfg(any(not(exact_core_product), exact_forget))]
     fn forget(&self, _plan: &Plan, _id: SlotsId, _initial: &Value) {}
+}
+
+#[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+impl State {
+    pub(super) fn record_window_choices(
+        &mut self,
+        plan: &Plan,
+        written: &[SlotsId],
+        forgotten: &[(SlotsId, Value)],
+    ) {
+        if plan.has_restoration_state() {
+            for &id in written {
+                if plan
+                    .restoration_state
+                    .binary_search_by_key(&id.0, |row| row.slot.0)
+                    .is_ok()
+                {
+                    self.window_choices
+                        .get_or_insert_with(Default::default)
+                        .insert(id.0);
+                }
+            }
+            if let Some(choices) = &mut self.window_choices {
+                for (id, _) in forgotten {
+                    choices.remove(&id.0);
+                }
+            }
+        }
+    }
 }
 
 /// Visit each mounted slot in document order, including rows without a plan site.
