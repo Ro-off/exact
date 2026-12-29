@@ -208,6 +208,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
             app_secrets: mask & 524288 != 0,
+            update_refusals: mask & 128 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -378,6 +379,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
         assert_eq!(flags.contains("exact_activities"), selected.activities);
+        assert_eq!(
+            flags.contains("exact_update_refusals"),
+            selected.update_refusals
+        );
         assert_eq!(
             flags.contains("exact_bundle_version"),
             selected.bundle_version

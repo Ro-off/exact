@@ -646,6 +646,13 @@ fn metadata_expiring_during_recovery_verification_is_refused_at_activation() {
     }
 }
 
+#[cfg(feature = "refusals")]
+unsafe fn refusal(h: *mut std::ffi::c_void, reason: &str, seq: u64) {
+    let (mut actual, mut n) = (0, 0);
+    let p = exact_apple_delivery::exact_delivery_refused(h, &mut actual, &mut n);
+    assert_eq!((read_c_bytes(p, n), actual), (reason.as_bytes(), seq));
+}
+
 #[test]
 fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
     let tmp = tempfile::tempdir().unwrap();
@@ -677,6 +684,12 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         ));
         assert_eq!(read_c_bytes(p, n), b"plan-v1");
 
+        #[cfg(feature = "refusals")]
+        {
+            refusal(h, "", 0);
+            exact_apple_delivery::exact_delivery_transfer_failed(h, 0, true, false);
+            refusal(h, "storage", 0);
+        }
         // W1 seeded refusal: flip one nibble in the 128-hex Ed25519 signature (keeping key_id intact & recomputing timestamp).
         let valid_v2 = build_signed_bundle(&keys, 2, base_now + 10, b"plan-forged");
         let forged = forge_bundle_signature(&keys, &valid_v2, 2, base_now + 10);
@@ -691,6 +704,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             "expected InsufficientSignatures refusal, got: {err}"
         );
 
+        #[cfg(feature = "refusals")]
+        refusal(h, "signature", 0);
         // Two-phase streaming update for v2: verify bounded metadata first, then stage missing blob, then activate.
         let v2 = build_signed_bundle(&keys, 2, base_now + 20, b"plan-v2");
         let meta = SignedUpdateMetadata {
@@ -730,6 +745,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
                 )
             };
             assert!(!stage(&path), "a truncated blob file must be refused");
+            #[cfg(feature = "refusals")]
+            refusal(h, "content", 2);
             assert!(!stage(""), "an empty blob path must be refused");
             fs::write(&file, &v2.blobs[digest]).unwrap();
             assert!(stage(&path), "{}", last_error_string(h));
@@ -801,6 +818,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             base_now + 30
         ));
 
+        #[cfg(feature = "refusals")]
+        refusal(h, "sequence", 1);
         // Stage signed v3.
         let v3 = build_signed_bundle(&keys, 3, base_now + 40, b"plan-v3-bad");
         let v3_json = serde_json::to_vec(&v3).unwrap();
@@ -852,6 +871,8 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         let status: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
         assert_eq!(status["kind"], "staged");
         assert_eq!(status["sequence"], 2);
+        #[cfg(feature = "refusals")]
+        refusal(h, "boot", 3);
         let v4 = build_signed_bundle(&keys, 4, base_now + 50, b"plan-v4");
         let v4_json = serde_json::to_vec(&v4).unwrap();
         assert!(exact_delivery_apply_update(

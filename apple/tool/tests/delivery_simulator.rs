@@ -953,7 +953,7 @@ fn simulator_manual_delivery_check() {
     let source = dir.path().join("app.contract");
     let screen = |title: &str| {
         format!(
-            r#"type Delivery = {{ checkStatus: string, staged: bool, seq: number, production: bool }}
+            r#"type Delivery = {{ refusedReason: string, refusedSeq: number, checkStatus: string, staged: bool, seq: number, production: bool }}
 component App:
   resource delivery = exactDelivery() as shape Delivery
   state taps = 0
@@ -961,11 +961,13 @@ component App:
     taps = taps + 1
     deliveryCheck()
   view:
-    column padding=32 gap=16:
+    scroll width="100%" height="100%" padding=32 gap=16:
       text "{title}"
       text (delivery.production ? "Production" : "Development")
       text `Release ${{delivery.seq}}`
       text `Check ${{delivery.checkStatus}} after ${{taps}}`
+      if delivery.refusedReason != "":
+        text `Refused ${{delivery.refusedReason}} ${{delivery.refusedSeq}}`
       if delivery.staged:
         text "Ready on next launch"
       button "Check Now" aria-label="Check Now" press=check
@@ -987,7 +989,7 @@ component App:
     );
     fs::write(&source, screen("Embedded")).unwrap();
     let app = build::build_app_core_from(OPTIONS, "scene-admission", &source).unwrap();
-    let device = Simulator::fresh_named("i4843-manual-delivery").unwrap();
+    let device = Simulator::fresh_named("d2b-delivery-refusal-rest").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1027,6 +1029,10 @@ component App:
     first.press();
     let failed = first.screen("Check failed after 3");
     assert!(failed.iter().any(|t| t == "Ready on next launch"));
+    assert!(
+        failed.iter().any(|t| t == "Refused signature 0"),
+        "{failed:?}"
+    );
     let errors = journey.logged(&first, "ExactDelivery error");
     eprintln!("{errors}");
     assert!(errors.contains("InsufficientSignatures"), "{errors}");
@@ -1043,10 +1049,32 @@ component App:
     drop(pending);
     let running = next.screen("Check current after 1");
     assert!(running.iter().any(|t| t == "Successor"));
+    assert!(
+        running.iter().any(|t| t == "Refused signature 0"),
+        "{running:?}"
+    );
     assert!(running.iter().any(|t| t == "Release 2"));
     assert!(running.iter().any(|t| t == "Production"));
     assert!(!running.iter().any(|t| t == "Ready on next launch"));
     assert_eq!(origin.requests(), ["/metadata.json"]);
+
+    origin.serve(
+        keys.release_of(4, base + 40, &successor, &["unknown"], None)
+            .json(),
+    );
+    next.press();
+    let failed = next.screen("Check failed after 2");
+    assert!(
+        failed.iter().any(|t| t == "Refused incompatible 4"),
+        "{failed:?}"
+    );
+    origin.serve(keys.release(5, base + 50, &successor).json());
+    next.press();
+    let cleared = next.screen("Check selected after 3");
+    assert!(
+        !cleared.iter().any(|t| t.starts_with("Refused ")),
+        "{cleared:?}"
+    );
     journey.stop(&next);
 }
 

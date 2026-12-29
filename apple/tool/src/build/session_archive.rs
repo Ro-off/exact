@@ -72,6 +72,7 @@ pub(super) struct SessionArchive {
     pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
+    pub update_refusals: bool,
     pub development: bool,
 }
 
@@ -163,6 +164,7 @@ impl SessionArchive {
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
+            update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
@@ -347,6 +349,7 @@ impl SessionArchive {
             ),
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
+            (self.update_refusals, "-refusals", "exact_update_refusals"),
             (self.page, "-page", "exact_page"),
             (self.activities, "-activities", "exact_activities"),
         ] {
