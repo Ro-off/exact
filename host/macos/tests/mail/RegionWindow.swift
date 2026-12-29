@@ -47,7 +47,9 @@ extension ExactMacAppDelegate {
       let (hit, point) = hit(name, x)
       func event(_ type: NSEvent.EventType) -> NSEvent {
         NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
+          with: type,
+          location: type == .leftMouseDragged ? NSPoint(x: point.x + 25, y: point.y) : point,
+          modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 1, clickCount: clicks, pressure: type == .leftMouseDown ? 1 : 0
         )!
@@ -55,11 +57,17 @@ extension ExactMacAppDelegate {
       let before = drags
       // A native control reads the queue until the release.
       let tracks = hit is NSControl || hit is NSTextView
-      if tracks { NSApp.postEvent(event(.leftMouseUp), atStart: false) }
-      if !host.routePointer(event(.leftMouseDown), from: window) {
+      let down = event(.leftMouseDown)
+      NSApp.postEvent(event(moves ? .leftMouseDragged : .leftMouseUp), atStart: true)
+      let dragging = window.startsRegionDrag(down)
+      if !tracks || dragging {
+        _ = NSApp.nextEvent(
+          matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true)
+      }
+      if !dragging, !host.routePointer(down, from: window) {
         hit.mouseDown(with: event(.leftMouseDown))
       }
-      if !tracks, !host.routePointer(event(.leftMouseUp), from: window) {
+      if !tracks, !dragging, !host.routePointer(event(.leftMouseUp), from: window) {
         hit.mouseUp(with: event(.leftMouseUp))
       }
       while NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true)
@@ -92,8 +100,10 @@ extension ExactMacAppDelegate {
     // The region hears a press that does not move the window.
     for name in ["focusable", "wave", "card", "twice"] { press(name, moves: false, adding: "rm") }
     press("twice", clicks: 2, moves: false, adding: "rmd")
-    // A double-click on the region moves the window twice and is no `dblclick`.
-    press("gap", clicks: 2, moves: true)
+    press("gap", clicks: 2, moves: false, adding: "R")
+    press("strip", moves: true)
+    press("strip", moves: false, adding: "a")
+    press("strip", clicks: 2, moves: false, adding: "ab")
     press("label", x: 190, moves: false, adding: "rm")
 
     // A scroll bar takes the press that lands on it.

@@ -697,6 +697,7 @@ struct MacPointerInput {
       return
     }
 "#]);
+    swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
