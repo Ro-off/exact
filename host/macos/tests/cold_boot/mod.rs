@@ -1,11 +1,17 @@
 use super::{build_window_fixture, run_window, workspace_root, WindowMode};
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 const APPEARANCES: [&[&str]; 3] = [
     &["--exact-background"],
     &["--exact-background", "--exact-appearance", "dark"],
     &["--exact-background", "--exact-appearance", "light"],
 ];
+
+fn write_harness(path: &Path, fixture: &str) {
+    let stubs = include_str!("LaunchStubs.swift");
+    let launch = include_str!("../../swift/Launch.swift");
+    fs::write(path, format!("{fixture}\n{stubs}\n{launch}")).unwrap();
+}
 
 #[test]
 fn appkit_cold_boot_launch_order_and_initial_appearance() {
@@ -32,15 +38,7 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
     fs::write(&plan, b"plan").unwrap();
     let host = workspace_root().join("host/macos/swift");
     let harness = root.join("ColdBootHarness.swift");
-    fs::write(
-        &harness,
-        format!(
-            "{}\n{}",
-            include_str!("ColdBootStartup.swift"),
-            include_str!("../../swift/Launch.swift")
-        ),
-    )
-    .unwrap();
+    write_harness(&harness, include_str!("ColdBootStartup.swift"));
     let executable = macos.join("ColdBoot");
     let compiled = Command::new("xcrun")
         .args([
@@ -174,15 +172,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     )
     .unwrap();
     let harness = root.join("LaunchOrder.swift");
-    fs::write(
-        &harness,
-        format!(
-            "{}\n{}",
-            include_str!("LaunchOrder.swift"),
-            include_str!("../../swift/Launch.swift")
-        ),
-    )
-    .unwrap();
+    write_harness(&harness, include_str!("LaunchOrder.swift"));
     let executable = macos.join("LaunchChecks");
     let mut compiler = Command::new("xcrun");
     compiler
