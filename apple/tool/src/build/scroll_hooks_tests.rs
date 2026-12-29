@@ -153,6 +153,19 @@ component App:
     let shared_error = refused(&shared);
     assert!(shared_error.contains("the same name"), "{shared_error}");
     assert!(refused(&shared.replace("0px 64px", "0% 50%")).contains("two lengths"));
+    let view = r#"view-timeline="--grade y""#;
+    let other = format!("    box {view}\n");
+    let siblings = source.replace("  view:\n", "  view:\n   column:\n");
+    for app in [
+        siblings.replace("    box gesture", &format!("{other}    box gesture")),
+        format!("{siblings}{other}"),
+        source.replace("box gesture", &format!("box {view} gesture")),
+    ] {
+        let error = refused(&app);
+        assert!(error.contains("the same name"), "{app}\n{error}");
+        assert!(!refused(&app.replace("0px 64px", "entry")).contains("two lengths"));
+        assert_eq!(refused(&app.replace("--grade y", "--card y")), "");
+    }
 }
 
 #[test]
