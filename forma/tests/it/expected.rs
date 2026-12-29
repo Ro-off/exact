@@ -150,6 +150,23 @@ fn sixty_four_tuples_are_accepted_and_sixty_five_are_not() {
     );
 }
 
+#[test]
+fn a_selected_value_can_read_a_token_on_another_axis() {
+    let src = "forma t
+axes
+  mood = quiet | vivid
+  size = small | large
+theme
+  gap = 2px
+    when size=large: 4px
+  padding = 1px
+    when mood=vivid: calc(gap * 2)
+";
+    let design = check(src, &common::vocab()).unwrap();
+    let padding = [0, 1, 2, 3].map(|i| design.value("padding", i).unwrap().css());
+    assert_eq!(padding, ["1px", "1px", "4px", "8px"]);
+}
+
 /// A hue written on a gray mixes as normal (CSS Color 4 §4.4.1), and is a
 /// relative colour's own, as Chrome folds them; a converted gray's is
 /// powerless, so the other colour's is taken.
