@@ -502,11 +502,11 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_show_file)]
         HostCommand::ShowFile(file) => {
             let (path, title) = *file;
-            for (kind, text) in [(115, path), (116, title)] {
+            for (kind, text) in [(117, path), (118, title)] {
                 parts.extend(text.chars().map(|c| (kind, u32::from(c))));
             }
-            parts.push((117, 0));
-            (114, 0)
+            parts.push((119, 0));
+            (116, 0)
         }
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),

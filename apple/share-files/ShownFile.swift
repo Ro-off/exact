@@ -6,15 +6,15 @@ struct FilePreviewCommand {
 
   @MainActor mutating func consume(_ host: SessionView, _ kind: UInt32, _ value: UInt32) -> Bool {
     switch kind {
-    case 114: self = Self()
-    case 115, 116:
+    case 116: self = Self()
+    case 117, 118:
       guard let scalar = Unicode.Scalar(value) else { break }
-      if kind == 115 {
+      if kind == 117 {
         path.unicodeScalars.append(scalar)
       } else {
         title.unicodeScalars.append(scalar)
       }
-    case 117:
+    case 119:
       host.showFile(path, title)
       self = Self()
     default: return false
