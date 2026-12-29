@@ -361,12 +361,12 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
 
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action
@@ -487,6 +487,17 @@ pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
+}
+
+/// Only a window that can draw a selected item needs to refresh on key changes.
+pub fn appkit_selection_colours(p: &Plan) -> bool {
+    let bindings = p
+        .bindings
+        .iter()
+        .filter(|b| b.is_style(StyleId::TextColor) || b.is_style(StyleId::BackgroundColor));
+    system_colours(p, bindings, true).into_iter().any(|role| {
+        exact_kernel_style::style::roles::role_of(role - 1).is_some_and(|r| r.window_selection())
+    })
 }
 
 /// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
