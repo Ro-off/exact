@@ -225,3 +225,39 @@ fn seeded_standalone_text_and_boxes_take_focus_and_clicks() {
         }
     }
 }
+
+#[test]
+fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
+    use exact_linux::host::Launch;
+    let plan = contract::compile(
+        r#"component App:
+  action read:
+    showFile("app:/data/sent.pdf", title="Plan.pdf")
+  view:
+    button "Read" press=read testId="read"
+"#,
+    )
+    .unwrap();
+    let mut package = app(&[]);
+    package.id = "org.example.plan".into();
+    assert!(admit(&plan, &package)
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("fs.read")));
+    package.grants.push("fs.read app:/data".into());
+    assert_eq!(admit(&plan, &package).unwrap(), Runner::Standard);
+    let mut display = launch(Path::new("."), package, plan, None, || {});
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    let log = shown.clone();
+    display.host.on_launch(move |request| {
+        let Launch::File { path, title } = request else {
+            panic!("opened as a web address")
+        };
+        log.borrow_mut().push((path.to_owned(), title.to_owned()));
+    });
+    click(&mut display, "read");
+    assert_eq!(
+        *shown.borrow(),
+        [("app:/data/sent.pdf".to_owned(), "Plan.pdf".to_owned())]
+    );
+}

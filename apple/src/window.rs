@@ -499,6 +499,15 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::ShareTicket(ticket) => {
             fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
         }
+        #[cfg(exact_show_file)]
+        HostCommand::ShowFile(file) => {
+            let (path, title) = *file;
+            for (kind, text) in [(115, path), (116, title)] {
+                parts.extend(text.chars().map(|c| (kind, u32::from(c))));
+            }
+            parts.push((117, 0));
+            (114, 0)
+        }
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
         HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),

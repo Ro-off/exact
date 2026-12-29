@@ -570,6 +570,18 @@ struct NativeGradient {
   @inline(__always) func paint(_ owner: CALayer, dark: Bool) {}
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.show_file => [
+        include_str!("../../../apple/share-files/ShareCopies.swift"),
+        include_str!("../../../apple/share-files/ShownFile.swift"),
+        include_str!("../swift/ShowFile.swift")
+    ] else r#"
+struct FilePreviewCommand {
+  @inline(__always) func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false }
+}
+extension SessionView {
+  @inline(__always) func closeFilePreviews() {}
+}
+"#);
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);

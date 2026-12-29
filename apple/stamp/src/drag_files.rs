@@ -91,8 +91,8 @@ pub fn drag_reads(
 }
 
 /// Shared development hosts use the same executable for apps with different grants.
-/// `shares_on` names the host if its share sheet delivers app files. Without one, the bundle has
-/// no table for it, and a changed grant does not refuse an update.
+/// `shares_on` names the host if its share sheet delivers app files. Quick Look also
+/// needs the table when the share sheet cannot deliver files.
 pub fn stage_file_reads(
     bundle: &std::path::Path,
     plan: &exact_plan::Plan,
@@ -103,7 +103,7 @@ pub fn stage_file_reads(
         .then(|| drag_reads(plan, map))
         .transpose()?;
     stage(&bundle.join("ExactDragReads.json"), drag)?;
-    let reads = shares_on.map_or_else(GrantSet::none, |host| map.share_reads(plan, host));
+    let reads = shares_on.map_or_else(|| map.preview_reads(), |host| map.share_reads(plan, host));
     stage(
         &bundle.join("ExactShareReads.json"),
         (!reads.is_empty()).then(|| read_paths(&reads)),
@@ -225,4 +225,19 @@ component App:
             assert_eq!(table.exists(), staged, "{guard} on {shares_on:?}");
         }
     }
+}
+
+#[test]
+fn quick_look_stages_only_manifest_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data","fs.write app:/cache"]}"#).unwrap();
+    let source = include_str!("../../../contract/corpus/show-file.contract");
+    let (plan, map) =
+        contract::compile_path_source_mapped(&root.join("app.contract"), source).unwrap();
+    stage_file_reads(root, &plan, &map, None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("ExactShareReads.json")).unwrap(),
+        r#"["app:/data"]"#
+    );
 }

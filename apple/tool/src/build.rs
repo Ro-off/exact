@@ -395,6 +395,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
+        own.config.show_file = commands.show_file;
         own.config.uikit.url_results = commands.url_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
@@ -776,6 +777,7 @@ fn build_at(
             && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
             && !commands.share
+            && !commands.show_file
             && !commands.open_url
             && !commands.flash
             && !commands.show_picker
@@ -937,7 +939,10 @@ fn build_at(
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        hooks.attach_image_sources(&mut sources, own.config.playback.audio);
+        hooks.attach_image_sources(
+            &mut sources,
+            own.config.playback.audio || own.config.show_file,
+        );
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(

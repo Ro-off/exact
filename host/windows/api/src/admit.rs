@@ -424,6 +424,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
+    ("showFile", 2),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
@@ -1179,13 +1180,30 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         outside |= matches!(
             (name, arity),
             (
-                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                "blur"
+                    | "copyText"
+                    | "hideWindow"
+                    | "openURL"
+                    | "saveFile"
+                    | "showFile"
+                    | "setScheme",
                 _
             ) | ("close" | "focus", 0)
         );
         if name == "hideWindow" && !app.window.keep_running && !status {
             report.refuse(
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
+                None,
+            );
+        }
+        if name == "showFile"
+            && !app.grants.iter().any(|g| {
+                matches!(g.as_str(), "fs.read app:/" | "fs.read app:/data")
+                    || g.starts_with("fs.read app:/data/")
+            })
+        {
+            report.refuse(
+                "`showFile` needs a read grant in app.json, such as `fs.read app:/data`.".into(),
                 None,
             );
         }

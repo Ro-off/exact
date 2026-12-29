@@ -90,6 +90,8 @@ pub(crate) mod copies;
 mod incoming;
 #[cfg(feature = "player")]
 pub(super) mod playback;
+#[cfg(feature = "outside")]
+mod preview;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
 #[cfg(feature = "player")]
@@ -828,6 +830,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 #[cfg(feature = "outside")]
                 Some(copies::Output::Open(address)) => shell::browse(address),
+                #[cfg(feature = "outside")]
+                Some(copies::Output::Preview(launch)) => launch(),
                 None => (),
             }
             return 0;

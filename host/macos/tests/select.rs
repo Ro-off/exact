@@ -1383,3 +1383,22 @@ fn article_readers_skip_unsupported_paragraphs() {
         assert_eq!(selected, expected, "{body}");
     }
 }
+
+#[test]
+fn quick_look_links_only_for_a_preview() {
+    let config = MacosAppConfig::defaults_for("Plan");
+    for (source, shown) in [
+        (
+            include_str!("../../../contract/corpus/show-file.contract"),
+            true,
+        ),
+        ("component App:\n  view:\n    text \"Plan\"\n", false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("QLPreviewView"), shown);
+        assert_eq!(selected.archive_plan.show_file, shown);
+        assert!(!swift.contains("NSSharingServicePicker"));
+    }
+}

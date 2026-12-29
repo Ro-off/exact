@@ -285,6 +285,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || app.local.is_some()
         || modules
         || plan.root_settings_required()
+        || exact_core_plan::show_file_required(plan)
         || writes(plan)
 }
 

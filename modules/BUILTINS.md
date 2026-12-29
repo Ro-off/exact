@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
+| [`showFile`](#show-a-file) | With an app module | UIKit | Standalone only | Yes | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -580,7 +580,7 @@ The companion may have been removed. Keep the receiving element mounted
 until the reply arrives. Canvas and collection apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
-`exact check android` refuses both if the app declares an origin
+`exact check` for a native host refuses both if the app declares an origin
 collection, uses a `canvas` element or has a nonempty `worlds` object in
 `app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
 opens the app's settings.
@@ -707,8 +707,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On Android, the file opens in the app that the person has for its type. If there is none,
-Android says so and your app stays open. Add a grant to `app.json` for the folder of the file:
+On native hosts, add a grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -717,18 +716,27 @@ Android says so and your app stays open. Add a grant to `app.json` for the folde
 }
 ```
 
-`exact check android` refuses a path in the source that no grant covers, and one with `%`, `\` or
+`exact check` for a native host refuses a path in the source that no grant covers, and one with `%`, `\` or
 an empty, `.` or `..` part. At run time, Exact also refuses such a computed path, a missing file,
 a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
 and the log says why.
-`showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
+
+On iOS, Quick Look opens over the current page or sheet in a UIKit app. On macOS,
+each preview has its own window. Closing the preview removes the copy on both hosts.
+The path can be under `app:/data/`, `app:/cache/` or `app:/tmp/`, as on Android.
+
+On Windows, call `showFile` from a press. The system viewer receives a copy of a
+file under `app:/data/` with a PDF, plain text, raster picture, audio or video extension.
+The window keeps the copy until it closes.
+
+On Android, a standalone app opens the file in the app that the person has for its type.
+If there is none, Android says so and your app stays open. A copy stays in the app's private cache
 for at least a day, because Android does not report when the other app is done with it.
 
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, macOS, Linux and Windows. On iOS and macOS, a module of
-your app can [open Quick Look](../docs/site/pages/platforms/macos.md#preview-a-document).
+Linux and the terminal refuse `showFile`.
 
 ## Copy text
 
@@ -1156,7 +1164,7 @@ component App:
 
 `ratechange` also fires when the app itself sets another speed. It works on
 the web and in a standalone iOS or Mac app. Android's playback controls have
-no speed menu, so `exact check android` refuses it.
+no speed menu, so `exact check` for a native host refuses it.
 
 Between your own changes, the player keeps what the viewer chose. A new
 `loop` leaves a video paused or muted, and at its speed and volume.
@@ -1681,7 +1689,7 @@ Instead, `android` names the field of the state that fills each part:
 | `chip` | A string | The status bar, on Android 16 and later |
 | `when` | A time in Unix milliseconds | The time beside the app's name |
 
-- `exact check android` refuses a name that is no field of the state, or a field
+- `exact check` for a native host refuses a name that is no field of the state, or a field
   of another type. A field can be optional; its part is left out while it is
   `none`.
 - `channel` is the `id` of one of the

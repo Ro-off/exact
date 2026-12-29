@@ -1048,6 +1048,13 @@ impl Links {
             let selected = SELECT & self.property_mask;
             let windows_fields =
                 host == AdmissionHost::Portable && self.property_mask & links::WINDOWS_FIELDS != 0;
+            #[cfg(feature = "web-links")]
+            if windows_fields
+                && key == "command.showFile"
+                && self.native.is_some_and(|tables| tables.web_links)
+            {
+                return Some(Lower::Metadata);
+            }
             if windows_fields
                 && matches!(
                     key,
@@ -1184,7 +1191,7 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
-                    "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.showFile" => support::SHOW_ROWS && matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit | AdmissionHost::AppKit),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::motion_results(apple),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,

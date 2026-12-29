@@ -65,6 +65,8 @@ pub(super) fn select(
         "command.setSelectionRange.direction",
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
+    let show_file = captured || exact_core_plan::show_file_required(plan);
+    reject_if!(limited && show_file => ("command.showFile", "Use a standalone UIKit app for `showFile`, or offer a web link."));
     let share = captured || uses_share(plan);
     let motion_results = exact_core_plan::uses_motion_results(plan);
     reject_if!(limited && motion_results => (
@@ -155,6 +157,7 @@ pub(super) fn select(
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        show_file,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_html: captured || share_html_required(plan),
@@ -242,6 +245,7 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub show_file: bool,
     pub copy_image: bool,
     pub share_results: bool,
     pub share_html: bool,
@@ -288,6 +292,7 @@ pub(super) fn emit(
         emit_with_prefix(prefix, prefix, sources, header, swift);
     } else if !commands.field_drain
         && (commands.share
+            || commands.show_file
             || commands.reveal
             || commands.motion_results
             || commands.scheme
@@ -322,6 +327,9 @@ pub(super) fn emit(
         commands.share || commands.copy_image,
         "clipboard/MountedPicture",
     );
+    sources.swift(commands.show_file, "share-files/ShareCopies");
+    sources.swift(commands.show_file, "share-files/ShownFile");
+    sources.swift(commands.show_file, "share-files/ShowFile");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));

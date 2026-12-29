@@ -1019,7 +1019,7 @@ fn an_ios_menu_reads_the_image_alternative() {
 }
 
 #[test]
-fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
+fn supported_hosts_show_a_file_and_the_other_hosts_name_the_command() {
     let source = r#"component App:
   action show:
     showFile(PATH)
@@ -1041,27 +1041,31 @@ fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
     };
     let granted = r#""fs.read app:/data""#;
     let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
-    for host in ["android", "web"] {
+    for host in ["android", "web", "ios", "macos", "windows"] {
         let out = check(host, plan, granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let key = "command.showFile";
-    let out = check("android", r#""app:/cache/plan.pdf""#, granted);
-    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
-    for (host, says) in [
-        ("ios", "can open the file in Quick Look"),
-        ("macos", "can open the file in Quick Look"),
-        ("linux", "show a `link` to the web address"),
-        ("windows", "show a `link` to the web address"),
-    ] {
-        let out = check(host, plan, granted);
-        let said = format!("{:?}", out.findings);
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            said.contains("showFile") && said.contains(says),
-            "{host}: {said}"
+    for host in ["android", "ios", "macos", "windows"] {
+        let out = check(host, r#""app:/cache/plan.pdf""#, granted);
+        let key = if host == "android" {
+            "command.showFile"
+        } else {
+            "[command.showFile]"
+        };
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 3)],
+            "{host}: {:?}",
+            out.findings
         );
     }
+    let out = check("linux", plan, granted);
+    let said = format!("{:?}", out.findings);
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        said.contains("showFile") && said.contains("show a `link` to the web address"),
+        "{said}"
+    );
 }
 
 #[test]

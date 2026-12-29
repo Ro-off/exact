@@ -5,6 +5,8 @@ pub(crate) enum Output {
     Copy(String),
     #[cfg(feature = "outside")]
     Open(String),
+    #[cfg(all(windows, feature = "outside"))]
+    Preview(Box<dyn FnOnce() + Send>),
 }
 
 #[derive(Default)]
@@ -58,6 +60,8 @@ impl Pending {
             Output::Copy(text) => text,
             #[cfg(feature = "outside")]
             Output::Open(address) => address,
+            #[cfg(all(windows, feature = "outside"))]
+            Output::Preview(_) => "",
         };
         if press != Some(self.interval)
             || text.len() > 64 * 1024

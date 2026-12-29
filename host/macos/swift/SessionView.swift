@@ -167,6 +167,7 @@ final class SessionView: SessionViewBase {
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreviews()
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -632,8 +633,10 @@ final class SessionView: SessionViewBase {
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
     var picker = MacPickerCommand()
+    var previews = FilePreviewCommand()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
+      if previews.consume(self, kind, arg) { continue }
       let saving = export.consume(self, kind, arg)
       let selection = field.consume(self, kind, arg, replacement)
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
