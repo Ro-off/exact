@@ -68,6 +68,42 @@ pub struct EmbeddedSwift {
 }
 
 impl EmbeddedSwift {
+    pub(super) fn finish(
+        &mut self,
+        out: &Path,
+        own: &core_product::Selected,
+        hooks: &swift_hooks::SwiftHooks,
+        flags: &swift_link::SwiftFlags,
+        captured_inputs: Option<CapturedInputs>,
+        mut sources: Vec<PathBuf>,
+    ) -> Result<()> {
+        own.mark(&mut sources);
+        let mut bridge = swift_link::presenter_bridge(own, hooks, &mut sources);
+        for (enabled, flag) in
+            swift_link::bridge_flags(hooks, own.config.geometry_observers, flags.scene_admission)
+        {
+            if enabled {
+                bridge += &format!("#define {} 1\n", &flag[1][2..]);
+            }
+        }
+        bridge += "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n";
+        fs::write(out.join("EmbeddedBridge.h"), bridge)?;
+        self.sources = sources;
+        self.rustflags = own.config.embedded_rustflags();
+        self.defines = selected(
+            swift_link::host_defines(hooks, flags)
+                .into_iter()
+                .chain(swift_link::captured_defines(captured_inputs))
+                .chain([
+                    (flags.field_change, "FIELD_CHANGE"),
+                    (swift_link::document_head(hooks, own), "DOCUMENT_HEAD"),
+                ]),
+        )
+        .map(str::to_owned)
+        .collect();
+        Ok(())
+    }
+
     pub fn bundle_resources(
         plan: &exact_plan::Plan,
         map: Option<&contract::SourceMap>,

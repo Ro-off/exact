@@ -1322,33 +1322,8 @@ import ExactVectors
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if let BuildAction::Embed { swift, .. } = action {
-            own.mark(&mut sources);
-            let mut bridge = swift_link::presenter_bridge(&own, &hooks, &mut sources);
-            for (enabled, flag) in swift_link::bridge_flags(
-                &hooks,
-                own.config.geometry_observers,
-                flags.scene_admission,
-            ) {
-                if enabled {
-                    bridge += &format!("#define {} 1\n", &flag[1][2..]);
-                }
-            }
-            bridge += "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n";
-            fs::write(out.join("EmbeddedBridge.h"), bridge)?;
-            swift.sources = sources;
             own.config.catalogue = catalogue;
-            swift.rustflags = own.config.embedded_rustflags();
-            swift.defines = selected(
-                swift_link::host_defines(&hooks, &flags)
-                    .into_iter()
-                    .chain(swift_link::captured_defines(captured_inputs))
-                    .chain([
-                        (flags.field_change, "FIELD_CHANGE"),
-                        (swift_link::document_head(&hooks, &own), "DOCUMENT_HEAD"),
-                    ]),
-            )
-            .map(str::to_owned)
-            .collect();
+            swift.finish(&out, &own, &hooks, &flags, captured_inputs, sources)?;
             return Ok(None);
         }
         if development {
