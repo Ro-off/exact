@@ -743,14 +743,14 @@ impl Args<'_> {
         keep_list(xs, self.pc)
     }
     fn split(&mut self) -> Result<Value, Trap> {
-        self.step(strings::pieces(self.text(0)?, self.text(1)?))?;
-        keep_list(
-            strings::split(self.text(0)?, self.text(1)?)
-                .into_iter()
-                .map(Value::from)
-                .collect(),
-            self.pc,
-        )
+        let count = strings::pieces(self.text(0)?, self.text(1)?);
+        self.step(count)?;
+        let values = if count == 1 {
+            alloc::vec![self.values[0].clone()]
+        } else {
+            strings::split_into(self.text(0)?, self.text(1)?, count)
+        };
+        keep_list(values, self.pc)
     }
     fn encode_uri_component(&mut self) -> Result<Value, Trap> {
         self.bounded(exact_route::encode_uri_component(self.text(0)?))

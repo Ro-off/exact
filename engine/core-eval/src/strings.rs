@@ -8,11 +8,7 @@
 //! fragment is never normalized on its own: an empty `find` splits `"😀"`
 //! into its halves, and `replaceAll("😀", "", "")` joins them again.
 
-use alloc::{
-    borrow::ToOwned,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::cmp::Ordering;
 
 /// String iteration visits each Unicode scalar once, including combining marks.
@@ -334,8 +330,7 @@ pub fn index_of(s: &str, needle: &str) -> f64 {
 /// the VM charges their list steps first (LLP 1090 D3).
 pub fn pieces(s: &str, sep: &str) -> usize {
     match sep.is_empty() {
-        true if s.is_ascii() => s.len(),
-        true => s.encode_utf16().count(),
+        true => exact_stdlib::text::length(s),
         false => s.matches(sep).count() + 1,
     }
 }
@@ -345,17 +340,24 @@ pub fn pieces(s: &str, sep: &str) -> usize {
 /// empty `sep` splits into code units, each made well formed on its own
 /// (an astral character's halves are two U+FFFD), and `""` into none.
 pub fn split(s: &str, sep: &str) -> Vec<String> {
+    split_into(s, sep, 0)
+}
+
+pub(crate) fn split_into<'a, T: From<&'a str>>(s: &'a str, sep: &str, capacity: usize) -> Vec<T> {
+    let mut out = Vec::with_capacity(capacity);
     if sep.is_empty() {
-        return s
-            .encode_utf16()
-            .map(|u| {
-                char::from_u32(u32::from(u))
-                    .unwrap_or('\u{FFFD}')
-                    .to_string()
-            })
-            .collect();
+        for (at, c) in s.char_indices() {
+            if c.len_utf16() == 2 {
+                out.push(T::from("\u{FFFD}"));
+                out.push(T::from("\u{FFFD}"));
+            } else {
+                out.push(T::from(&s[at..at + c.len_utf8()]));
+            }
+        }
+    } else {
+        out.extend(s.split(sep).map(T::from));
     }
-    s.split(sep).map(str::to_owned).collect()
+    out
 }
 
 #[cfg(test)]
