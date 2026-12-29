@@ -665,9 +665,6 @@ icons
     expect(await image.getAttribute('href')).toMatch(/seal/);
     await choose.click();
     expect(await image.getAttribute('href')).toMatch(/stamp/);
-    const drawn = await image.elementHandle();
-    await choose.click();
-    expect(await drawn.evaluate(n => n.isConnected && n.getAttribute('href'))).toMatch(/seal/);
   }, path => file(choice.out, path));
 }
 

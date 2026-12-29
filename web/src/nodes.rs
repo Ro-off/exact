@@ -553,15 +553,9 @@ impl LiveRows {
 
     pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
-        // A session keeps one fragment or image URL per published drawing.
-        // Neither retains rows or their handlers.
-        let painter = self.has_artwork() && !shared.has_artwork();
-        let templates = painter && !plan.facts.templates.is_empty();
-        if painter {
-            helpers.push_str(&crate::control_emission::select(
-                include_str!("paint-symbol.js"),
-                &[("template", templates)],
-            ));
+        // A session keeps one parsed copy of each drawing that it painted.
+        if self.has_artwork() && !shared.has_artwork() {
+            helpers.push_str(include_str!("paint-symbol.js"));
         }
         if defer_art && self.has_artwork() {
             helpers.push_str(super::props::artwork::METHODS);
@@ -575,7 +569,7 @@ impl LiveRows {
         if self.media && !shared.media {
             helpers.push_str(&super::props::media_runtime(plan));
         }
-        if (self.needs_href || templates) && !shared.needs_href {
+        if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
         }
         if self.shortcuts && !shared.shortcuts {

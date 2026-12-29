@@ -1,21 +1,14 @@
 const $drawings=new Map();
 function $paintSymbol(node,source){
-  if(node._symbol===source&&node.firstChild)return;
-  if(node._symbol!==undefined||!node.firstChild||node.innerHTML!==source){
-    let drawing=$drawings.get(source);
-    /*template{*/if(source.startsWith('<image')){
-      if(drawing&&node._symbol?.startsWith('<image')&&node.firstChild){
-        node.firstChild.setAttribute('href',$href(drawing));
-      }else{
-        node.innerHTML=source;
-        if(!drawing)$drawings.set(source,node.firstChild.getAttribute('href'));
-      }
-    }else /*}else{*//*}template*/if(drawing)node.replaceChildren(drawing.cloneNode(true));
+  if(node._symbol===source)return;
+  if(node._symbol||node.innerHTML!==source){
+    const drawn=$drawings.get(source);
+    if(drawn)node.replaceChildren(drawn.cloneNode(true));
     else{
       node.innerHTML=source;
-      drawing=document.createDocumentFragment();
-      for(const child of node.childNodes)drawing.append(child.cloneNode(true));
-      $drawings.set(source,drawing);
+      const copy=document.createDocumentFragment();
+      copy.append(...node.cloneNode(true).childNodes);
+      $drawings.set(source,copy);
     }
   }
   node._symbol=source;
