@@ -1023,6 +1023,9 @@ class GestureController(
         }
         val pid = handoffPointerId
         val index = event.findPointerIndex(pid)
+        if (PINCHES && index >= 0 && action == MotionEvent.ACTION_POINTER_DOWN && leaveToPinch(event, index)) {
+            return onTouchEvent(event, SceneNode.EMPTY_INTS, 0)
+        }
         if (index >= 0 && (action == MotionEvent.ACTION_POINTER_DOWN ||
                 action == MotionEvent.ACTION_POINTER_UP && event.actionIndex != index)
         ) return TouchDecision.IGNORE_POINTER
@@ -1101,6 +1104,24 @@ class GestureController(
 
             HandoffMode.NONE, HandoffMode.DRAINING -> return TouchDecision.PASS_THROUGH
         }
+    }
+
+    private fun pinches(id: Long) = registrations[id.toInt()]?.spec?.contains("pinch") == true
+
+    /** A second finger ends the scroll for an element that hears a pinch. A sheet that already moves keeps the touch. */
+    private fun leaveToPinch(event: MotionEvent, index: Int): Boolean {
+        if (gestureRecognized || activeHitChain.none(::pinches)) return false
+        val now = nowSeconds()
+        val (x, y) = touchX(event, index) to touchY(event, index)
+        // While the list scrolls, the finger has already left the recognizers.
+        if (handoffMode != HandoffMode.SCROLL) stepPointer(handoffPointerId, PHASE_CANCEL, x, y, now, EMPTY_LONGS)
+        // One of the two fingers could cross the slop of the sheet before the pinch begins.
+        val sheet = handoffSheetId.toLong()
+        activeHitChain = activeHitChain.filter { it != sheet || pinches(it) }.toLongArray()
+        stepPointer(handoffPointerId, PHASE_DOWN, x, y, now, activeHitChain)
+        handoffMode = HandoffMode.NONE
+        handoffPointerId = -1
+        return true
     }
 
     private fun findHandoffSheet(chain: IntArray): Int {

@@ -126,7 +126,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
         })?;
         match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
-            "auto" => Some(3),
+            "auto" | "manipulation" => Some(3),
             "pan-x" => Some(1),
             "pan-y" => Some(2),
             // The canvas around the surface knows the direction.

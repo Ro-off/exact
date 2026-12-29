@@ -91,12 +91,12 @@ internal class CanvasHitResult(
 
     private fun includeScroll(node: SceneNode) {
         if (!node.isScrollable) return
-        // As in Pointer Events, `touch-action` counts up to the nearest scroller of each axis.
-        if (node.canScrollX) closable = closable and PAN_X.inv()
-        if (node.canScrollY) closable = closable and PAN_Y.inv()
-        if (open == 0 || open and PAN_Y == 0 && !node.canScrollX) return
         // A list too short to scroll can still be pulled to refresh.
         val pulls = PULL_REFRESH && node.flags and FLAG_REFRESH != 0
+        // As in Pointer Events, `touch-action` counts up to the nearest scroller of each axis.
+        if (node.canScrollX) closable = closable and PAN_X.inv()
+        if (node.canScrollY || pulls) closable = closable and PAN_Y.inv()
+        if (open == 0 || open and PAN_Y == 0 && !node.canScrollX) return
         if (open and PAN_X == 0 && !node.canScrollY && !pulls) return
         candidates.add(Candidate(node, open))
         scrollables.add(node.id)

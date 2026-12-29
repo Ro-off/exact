@@ -943,7 +943,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
                 if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
-                    if let Some(open) = b.direct_text(plan).and_then(open_pans) {
+                    let open = b.direct_text(plan).and_then(open_pans);
+                    // A `scroll` that zooms needs to see the fingers of the pinch.
+                    let zooms = || node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom));
+                    if let Some(open) = open.filter(|&open| open != 0 || !zooms()) {
                         row.touch = pan_policy(open);
                     }
                 }
@@ -1235,7 +1238,8 @@ const ANDROID: bool = cfg!(any(not(exact_core_product), exact_android_canvas));
 
 /// The directions in which the page may scroll from an element with this `touch-action`: 1 for
 /// left, 2 for right, 4 for up and 8 for down. They name the way the page goes, so `pan-right` is
-/// a finger that moves left. None when the value names no direction. `pinch-zoom` narrows nothing.
+/// a finger that moves left. `pinch-zoom` alone leaves none. None when the value has no `pan-` word
+/// or `pinch-zoom`.
 pub fn open_pans(touch_action: &str) -> Option<u32> {
     let mut open = 0;
     for word in touch_action.split(' ') {
@@ -1249,7 +1253,7 @@ pub fn open_pans(touch_action: &str) -> Option<u32> {
             _ => 0,
         };
     }
-    (open != 0).then_some(open)
+    (open != 0 || touch_action == "pinch-zoom").then_some(open)
 }
 
 /// The bits of [`Presentation::touch`] for a set of [`open_pans`]. Bit 0 closes right, and bit 1

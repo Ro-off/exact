@@ -1385,20 +1385,23 @@ fn only_none_turns_off_the_spring_of_a_gesture() {
 
 /// The canvas refuses the bit on every other element.
 #[test]
-fn only_a_scroll_that_zooms_keeps_manipulation() {
-    let touches = |zoom: &str| {
+fn a_scroll_that_zooms_keeps_manipulation_and_its_pinch() {
+    let touches = |zoom: &str, action: &str| {
         let source = format!(
             r#"component App:
   view:
-    scroll height=200 {zoom} touch-action="manipulation":
-      button "Next" touch-action="manipulation"
+    scroll height=200 {zoom} touch-action="{action}":
+      button "Next" touch-action="{action}"
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let rows = presentation::resolve(&plan);
+        let rows = presentation::resolve_for(&plan, None, AdmissionHost::AndroidCanvas);
         rows.iter().map(|(_, row)| row.touch).sum::<u32>()
     };
-    assert_eq!([touches("-exact-max-zoom=4"), touches("")], [32, 0]);
+    let both = |action| [touches("-exact-max-zoom=4", action), touches("", action)];
+    assert_eq!(both("manipulation"), [32, 0]);
+    // On any other element the value closes every scroll, as `none` does.
+    assert_eq!(both("pinch-zoom"), [1, 2]);
 }
 
 #[test]
