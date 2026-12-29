@@ -176,6 +176,7 @@ struct Calls<'a> {
 struct Title {
     text: Option<Expr>,
     hint: bool,
+    control: bool,
     place: Place,
     span: Span,
 }
@@ -421,8 +422,9 @@ fn bind(
             if let Some(id) = attr(attrs, "id").map(id_of) {
                 let text = if hint {
                     hint_text.as_ref().map(flat)
-                } else if kind.is_none()
-                    && children.is_empty()
+                } else if let Some((_, by_content)) = kind {
+                    own_name(attrs, children, by_content, span, &id)
+                } else if children.is_empty()
                     && crate::tags::tag(tag).and_then(|t| t.positional)
                         == Some(exact_kernel_style::PropId::Text)
                 {
@@ -454,6 +456,7 @@ fn bind(
                     place: place.clone(),
                     span,
                     hint,
+                    control: kind.is_some(),
                 };
                 if let Some(local) = found.by_instance.get_mut(&(instance, id.clone())) {
                     local.push(title.clone());
@@ -515,6 +518,31 @@ fn bind(
     }
 }
 
+/// On a return to a control, read its own name without following the reference again.
+fn own_name(
+    attrs: &[Attr],
+    children: &[Node],
+    by_content: bool,
+    span: Span,
+    id: &str,
+) -> Option<Expr> {
+    let Expr::Str(ids, _) = untyped(attr(attrs, "aria-labelledby")?) else {
+        return None;
+    };
+    if !ids.split_ascii_whitespace().any(|word| word == id) {
+        return None;
+    }
+    let label = attr(attrs, "aria-label").map(flat);
+    if !by_content || matches!(&label, Some(Expr::Str(s, _)) if !s.is_empty()) {
+        return label;
+    }
+    let caption = crate::a11y_merge::caption(children, span).map(|e| flat(&e));
+    match (label, caption) {
+        (Some(name), Some(text)) => Some(fallback(name, text)),
+        (name, text) => name.or(text),
+    }
+}
+
 /// The elements that each ID in the attribute `from` names.
 fn references(
     attrs: &[Attr],
@@ -524,6 +552,7 @@ fn references(
     instance: u32,
 ) -> Option<Vec<Vec<Title>>> {
     let reference = attr(attrs, from)?;
+    let own = attr(attrs, "id").map(id_of);
     let hint = crate::menu_rows::literal(attrs, "interestfor");
     let named = |id: &str| {
         if from == "aria-describedby" && hint == Some(id) {
@@ -536,7 +565,13 @@ fn references(
                 _ => choices.to_vec(),
             };
         }
-        titles.get(id).cloned().unwrap_or_default()
+        let mut found = titles.get(id).cloned().unwrap_or_default();
+        if let [title] = found.as_mut_slice() {
+            if title.control && (from != "aria-labelledby" || own.as_deref() != Some(id)) {
+                title.text = None;
+            }
+        }
+        found
     };
     Some(match untyped(reference) {
         Expr::Str(ids, _) => (ids.split_ascii_whitespace()).map(named).collect(),
