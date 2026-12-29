@@ -290,6 +290,7 @@ selection_flags! {
         pane_choice: true from plan.pane_slots().next().is_some(),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
+        focus_pairs: true derived(base.focus_pairs),
         mac_characters: true derived(base.character_ranges),
         event_facts: true derived(base.event_facts),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
@@ -566,6 +567,7 @@ selection_flags! {
         prepare_editor: false,
         select_text: true,
         field_selection: true,
+        popover_range: true from exact_core_plan::native_tables::popover_range(plan),
         textarea_input: true,
         marked_input: true,
         composition_start: true from handles(plan, &[Compositionstart]),
@@ -600,6 +602,7 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        wordmark: true from selection::headers::controls(plan).wordmark,
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
@@ -695,7 +698,10 @@ selection_flags! {
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
             // A field reports its own editing. Any other element is seen by the window alone.
             || [Focus, Blur].iter().any(|&event| exact_core_plan::native_tables::listeners(plan, event)
-                .any(|(_, node)| node.node_type != NodeType::TextInput as u8)),
+                .any(|(_, node)| node.node_type != NodeType::TextInput as u8))
+            // The element before a field can be any other one.
+            || plan.reads_focus_pairs(),
+        focus_pairs: true => "macFocusPairs" from plan.reads_focus_pairs(),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Keyup, Focus, Blur])),
         key_releases: true from handles(plan, &[Keyup]),
         modifier_keys: true from handles(plan, &[Key, Keyup, Keycapture]),
@@ -1148,6 +1154,7 @@ pub(crate) fn select_with_modules(
         || selection::field_without_value(plan);
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
+    s.wordmark &= s.native_hints && images;
     s.header_subtitle &= s.native_hints;
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
@@ -1155,7 +1162,7 @@ pub(crate) fn select_with_modules(
     s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search || controls.segments;
+        s.nav_chrome = controls.action || controls.search || controls.segments || s.wordmark;
         s.header_search = s.field && controls.search;
     }
 
