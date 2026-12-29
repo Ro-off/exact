@@ -65,9 +65,10 @@ function routeSplitLoadW(name,defW){
   return v;
 }
 function routeSplitSaveW(name,w){
+  const changed=routeSplitUserW.get(name)!==w;
   routeSplitUserW.set(name,w);
   try{localStorage.setItem(routeSplitStorageKey(name),String(Math.round(w)));}catch{}
-  routeSplitDeclCommit();
+  if(changed||routeSplitMeasuredW===null)routeSplitDeclCommit();
 }
 function routeSplitRestore(node,style){
   const kept=routeSplitKept.get(node);
@@ -133,6 +134,8 @@ function routeSplitSyncRail(host,activeCols,w,fold){
       sep.addEventListener('dblclick',()=>resize(col.spec[0]));
       routeSplitRail.insertBefore(sep,[...stale][0]??null);
     }
+    const label=col.endOffset===col.curW?'Sidebar width':'Second column width';
+    if(sep.ariaLabel!==label)sep.ariaLabel=label;
     sep._visit=col.visit;
     sep._curW=col.curW;
     sep._otherSum=col.otherSum;
