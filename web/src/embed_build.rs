@@ -127,6 +127,7 @@ fn sanitize_embed_body(
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
         ("r.querySelector('#'+CSS.escape(id))", "r.querySelector('#'+CSS.escape(instPrefix(id)))"),
         ("const domId=node.id", "const domId=__ownId(node.id)"),
+        ("const ownId=id", "const ownId=__ownId(id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new IntersectionObserver(", "__io("),

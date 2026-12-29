@@ -61,8 +61,10 @@ function referenceSources(records){
   const ids=new Set(),sources=new Set();
   function markId(id){
     if(!id)return;
-    ids.add(id);
-    /*form{*/if(id.endsWith('@field'))ids.add(id.replace(/@field$/,''));/*}else{*//*}form*/
+    // A light DOM embed removes its prefix here. Readers use the authored ID.
+    const ownId=id;
+    ids.add(id).add(ownId);
+    /*form{*/if(ownId.endsWith('@field'))ids.add(ownId.replace(/@field$/,''));/*}else{*//*}form*/
   }
   function mark(node){
     markId(node.id);
@@ -88,9 +90,9 @@ function referenceSources(records){
       }
     }
   }
-  // A disconnected mount cannot resolve even a unique target.
+  // A disconnected mount cannot resolve even a unique target. Check every reference once it is back.
   detachedReferences||=!r.isConnected;
-  if(!records.length||coverage&&detachedReferences){
+  if(!records.length||detachedReferences&&r.isConnected){
     detachedReferences=!r.isConnected;
     refReaders.clear();
     mountedIds();

@@ -165,6 +165,41 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
     });
   });
 
+  test('an embed updates references in the light DOM and after it joins the document', async () => {
+    const source = `component App:
+  state shown = true
+  action flip:
+    shown = !shown
+  view:
+    column:
+      button "Flip" id="flip" press=flip
+      button "Panel" testId="panel-ref" aria-controls="panel"
+      button "Fixed" testId="fixed-ref" aria-controls="flip"
+      if shown:
+        text "Panel" id="panel"
+`;
+    const {output} = await publish('release', source, undefined, {mountedRefs:true, embed:true});
+    const html = `<!doctype html><div id="light"></div><script type="module">
+import {mount} from './index.js';
+mount(light, {shadow:false});
+globalThis.late = document.createElement('div');
+mount(late);
+globalThis.refs = root => ['panel-ref','fixed-ref'].map(id => root.querySelector('[data-testid='+id+']').getAttribute('aria-controls'));
+</script>`;
+    await page('release', {output, html}, async p => {
+      await fixtureReady(p, 'embeds', '!!globalThis.refs');
+      // The buttons have no ID, so only the target's ID can lead to its reader.
+      expect(await p.evaluate('refs(light)')).toEqual(['ex1-panel','ex1-flip']);
+      await p.evaluate("document.getElementById('ex1-flip').click()");
+      expect(await p.evaluate('refs(light)')).toEqual([null,'ex1-flip']);
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual([null,null]);
+      await p.evaluate("document.body.append(late);late.shadowRoot.getElementById('flip').click()");
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual([null,'flip']);
+      await p.evaluate("late.shadowRoot.getElementById('flip').click()");
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual(['panel','flip']);
+    });
+  });
+
   test('a unique mounted row keeps its authored ID across duplicate visits', async () => {
     const source = `component App:
   state multiple = false
@@ -224,7 +259,7 @@ component Far:
       expect(await target()).toBe('far');
       await p.evaluate("document.querySelector('.copy').remove()");
       expect(await inspect()).toEqual(['far','value',2]);
-      // Out of the document even a unique ID has no target. The next coverage change finds it again.
+      // Out of the document even a unique ID has no target. The first change after the mount returns finds it again.
       await p.evaluate(`{
         const mount = document.body, page = mount.querySelector('[data-route-pane][inert]');
         globalThis.leave = document.getElementById('leave');
