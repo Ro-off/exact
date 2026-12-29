@@ -20,6 +20,7 @@ pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
     names.extend(s.archive_plan.images.then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
+    names.extend(s.archive_plan.show_file.then_some("Quartz"));
     names.extend((s.audio || s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
@@ -261,6 +262,18 @@ component App:
             &config,
             select_for_plan(&plan, &config, true),
             Some(super::local::macos(&plan, app).unwrap()),
+        );
+    }
+}
+
+#[test]
+fn quick_look_framework_follows_the_preview() {
+    let mut selected = SelectedPlan::default();
+    for show in [false, true] {
+        selected.archive_plan.show_file = show;
+        assert_eq!(
+            frameworks(&selected).iter().any(|arg| arg == "Quartz"),
+            show
         );
     }
 }

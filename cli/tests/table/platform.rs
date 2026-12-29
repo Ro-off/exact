@@ -1059,6 +1059,40 @@ fn supported_hosts_show_a_file_and_the_other_hosts_name_the_command() {
             out.findings
         );
     }
+    let collection = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  action show:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    column:
+      button "Show" press=show
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          text note.title
+"#;
+    let files: Files = &[
+        ("app.contract", collection.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data"]}"#,
+        ),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 6)],
+            "{host}: {:?}",
+            out.findings
+        );
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("standalone") && f.message.contains("web link")));
+    }
     let out = check("linux", plan, granted);
     let said = format!("{:?}", out.findings);
     assert_ne!(out.exit_code, 0);

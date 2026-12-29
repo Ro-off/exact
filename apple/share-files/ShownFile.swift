@@ -29,21 +29,17 @@ final class ShownFile {
 
   init(_ path: String, _ title: String, _ files: ExactAppFiles, resources: URL) throws {
     copies = try ShareCopies(files, resources: resources)
-    let copy = try copies.capture(path)
-    let suffix = copy.pathExtension
-    let name =
-      suffix.isEmpty || title.lowercased().hasSuffix("." + suffix.lowercased())
-      ? title : title + "." + suffix
-    guard !title.isEmpty, !name.hasPrefix("."), name.utf8.count <= 255,
-      !name.utf8.contains(where: { [0, 47, 58, 92].contains($0) }),
-      !suffix.isEmpty || (name as NSString).pathExtension.isEmpty,
-      name != copy.lastPathComponent
-    else {
-      url = copy
-      return
+    url = try copies.capture(path) { source in
+      let suffix = source.pathExtension
+      let name =
+        suffix.isEmpty || title.lowercased().hasSuffix("." + suffix.lowercased())
+        ? title : title + "." + suffix
+      guard !title.isEmpty, !name.hasPrefix("."), name.utf8.count <= 255,
+        !name.utf8.contains(where: { [0, 47, 58, 92].contains($0) }),
+        !suffix.isEmpty || (name as NSString).pathExtension.isEmpty
+      else { return source.lastPathComponent }
+      return name
     }
-    url = copy.deletingLastPathComponent().appendingPathComponent(name)
-    try FileManager.default.moveItem(at: copy, to: url)
   }
 
   static func refused() {

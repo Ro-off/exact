@@ -21,14 +21,22 @@ try MainActor.assumeIsolated {
   context.endPDFPage()
   context.closePDF()
   let owner = NSWindow()
-  let file = try ShownFile("app:/tmp/sent.pdf", "Plan", files, resources: root)
-  FilePreviewWindow.open(file, in: owner)
+  let path = "app:/tmp/sent.pdf"
+  let file = try ShownFile(path, "Sent.PDF", files, resources: root)
+  FilePreviewWindow.open(path, in: owner) { file }
   let window = owner.childWindows!.first as! FilePreviewWindow
   let preview = window.contentView as! QLPreviewView
   let shown = preview.previewItem as! URL
   precondition(shown != original && shown == file.url, "preview received the original")
-  precondition(window.title == "Plan.pdf" && PDFDocument(url: shown)?.pageCount == 1)
+  precondition(window.title == "Sent.PDF" && PDFDocument(url: shown)?.pageCount == 1)
+  window.orderBack(nil)
+  FilePreviewWindow.open(path, in: owner) { fatalError("copied an open file twice") }
+  precondition(owner.childWindows?.count == 1 && window.isVisible, "stacked previews")
   window.close()
   precondition(!FileManager.default.fileExists(atPath: shown.path))
   precondition(PDFDocument(url: original)?.pageCount == 1)
+  FilePreviewWindow.open(path, in: owner) { try ShownFile(path, "Plan", files, resources: root) }
+  let reopened = owner.childWindows!.first as! FilePreviewWindow
+  precondition(reopened.title == "Plan.pdf")
+  reopened.close()
 }

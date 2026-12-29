@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | UIKit | Standalone only | Yes | No | From a press |
+| [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -580,7 +580,7 @@ The companion may have been removed. Keep the receiving element mounted
 until the reply arrives. Canvas and collection apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
-`exact check` for a native host refuses both if the app declares an origin
+`exact check android` refuses both if the app declares an origin
 collection, uses a `canvas` element or has a nonempty `worlds` object in
 `app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
 opens the app's settings.
@@ -721,8 +721,9 @@ an empty, `.` or `..` part. At run time, Exact also refuses such a computed path
 a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
 and the log says why.
 
-On iOS, Quick Look opens over the current page or sheet in a UIKit app. On macOS,
-each preview has its own window. Closing the preview removes the copy on both hosts.
+In a standalone UIKit app, Quick Look opens over the current page or sheet.
+In a standalone Mac app, Quick Look opens a window for each file. Pressing again
+brings that window forward. Closing the preview removes the copy on both hosts.
 The path can be under `app:/data/`, `app:/cache/` or `app:/tmp/`, as on Android.
 
 On Windows, call `showFile` from a press. The system viewer receives a copy of a
@@ -1164,7 +1165,7 @@ component App:
 
 `ratechange` also fires when the app itself sets another speed. It works on
 the web and in a standalone iOS or Mac app. Android's playback controls have
-no speed menu, so `exact check` for a native host refuses it.
+no speed menu, so `exact check android` refuses it.
 
 Between your own changes, the player keeps what the viewer chose. A new
 `loop` leaves a video paused or muted, and at its speed and volume.
@@ -1689,7 +1690,7 @@ Instead, `android` names the field of the state that fills each part:
 | `chip` | A string | The status bar, on Android 16 and later |
 | `when` | A time in Unix milliseconds | The time beside the app's name |
 
-- `exact check` for a native host refuses a name that is no field of the state, or a field
+- `exact check android` refuses a name that is no field of the state, or a field
   of another type. A field can be optional; its part is left out while it is
   `none`.
 - `channel` is the `id` of one of the

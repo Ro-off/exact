@@ -5,8 +5,34 @@ pub(crate) enum Output {
     Copy(String),
     #[cfg(feature = "outside")]
     Open(String),
-    #[cfg(all(windows, feature = "outside"))]
+    #[cfg(feature = "outside")]
     Preview(Box<dyn FnOnce() + Send>),
+}
+
+#[cfg(feature = "outside")]
+pub(crate) fn preview(
+    pending: &std::sync::Mutex<Pending>,
+    press: u64,
+    launch: impl FnOnce() + Send + 'static,
+    wake: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    let output = Output::Preview(Box::new(launch));
+    if !pending.lock().unwrap().queue(Some(press), output, || true) {
+        return Err("the press expired or the window queue is full");
+    }
+    if !wake() {
+        // Each window has one preview worker. No later preview can be in the queue yet.
+        let mut queue = pending.lock().unwrap();
+        if let Some(index) = queue
+            .writes
+            .iter()
+            .rposition(|w| matches!(w, Output::Preview(_)))
+        {
+            queue.writes.remove(index);
+        }
+        return Err("could not notify the window");
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -60,7 +86,7 @@ impl Pending {
             Output::Copy(text) => text,
             #[cfg(feature = "outside")]
             Output::Open(address) => address,
-            #[cfg(all(windows, feature = "outside"))]
+            #[cfg(feature = "outside")]
             Output::Preview(_) => "",
         };
         if press != Some(self.interval)

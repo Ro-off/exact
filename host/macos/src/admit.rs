@@ -530,6 +530,12 @@ pub(super) fn plan_refusals(
             "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
+    if is_origin && exact_core_plan::show_file_required(plan) {
+        out.push(keyed(
+            "command.showFile",
+            "Use a standalone Mac app for `showFile`, or offer a web link.",
+        ));
+    }
     if is_origin && exact_core_link::plan_restarts_session(plan) {
         out.push(keyed(
             "command.restartSession",

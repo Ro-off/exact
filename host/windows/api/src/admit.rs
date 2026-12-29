@@ -1198,12 +1198,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if name == "showFile"
-            && !app.grants.iter().any(|g| {
-                matches!(g.as_str(), "fs.read app:/" | "fs.read app:/data")
-                    || g.starts_with("fs.read app:/data/")
-            })
-        {
+        #[cfg(feature = "preview")]
+        if name == "showFile" && app.preview_reads().next().is_none() {
             report.refuse(
                 "`showFile` needs a read grant in app.json, such as `fs.read app:/data`.".into(),
                 None,

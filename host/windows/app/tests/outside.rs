@@ -244,7 +244,20 @@ fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
         .unwrap_err()
         .iter()
         .any(|e| e.message.contains("fs.read")));
-    package.grants.push("fs.read app:/data".into());
+    for bad in [
+        "fs.read app:/data/..",
+        "fs.read app:/data/sub/..",
+        "fs.read app:/tmp",
+        "fs.read invalid",
+        "fs.read doc:/",
+        "fs.read app:/data\nfs.read app:/",
+    ] {
+        package.grants.push(bad.into());
+        assert!(admit(&plan, &package).is_err(), "{bad}");
+    }
+    let read = r#"fs.read "app:/data""#;
+    package.grants.push(read.into());
+    assert_eq!(package.preview_reads().collect::<Vec<_>>(), [read]);
     let mut invalid = package.clone();
     invalid.id = "../another".into();
     assert!(admit(&plan, &invalid).is_err());

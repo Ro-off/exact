@@ -212,12 +212,7 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     fn preview_files(&self) -> Option<(PathBuf, String)> {
         let app = self.app.as_ref()?;
-        let grants = app
-            .grants
-            .iter()
-            .filter(|line| line.starts_with("fs.read ") && !line.contains(['\n', '\r']))
-            .cloned()
-            .collect::<Vec<_>>();
+        let grants: Vec<_> = app.preview_reads().collect();
         Some((folder(app).ok()?, grants.join("\n")))
     }
     #[cfg(feature = "standard")]

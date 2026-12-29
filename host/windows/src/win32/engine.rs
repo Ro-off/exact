@@ -77,28 +77,26 @@ pub(super) fn engine<C: crate::Sources>(
             let show = preview.map(|files| {
                 let copies = targets.copies.clone();
                 preview::worker(files, move |press, file| {
-                    copies.lock().unwrap().queue(
-                        Some(press),
-                        copies::Output::Preview(Box::new(move || file.launch())),
+                    if let Err(reason) = copies::preview(
+                        &copies,
+                        press,
+                        move || file.launch(),
                         || unsafe { PostMessageW(handle as HWND, WRITE, 0, 0) != 0 },
-                    );
+                    ) {
+                        eprintln!("showFile: {reason}");
+                    }
                 })
             });
             let press = current.clone();
             use display::host::Launch;
             display.host.on_launch(move |request| match request {
                 Launch::Web(address) => queue(copies::Output::Open(address.into())),
-                Launch::File {
-                    path: address,
-                    title,
-                } => {
-                    if let (Some(send), Some(token)) = (&show, press.get()) {
-                        if send
-                            .try_send((token, address.to_owned(), title.to_owned()))
-                            .is_err()
-                        {
-                            eprintln!("showFile: viewer queue unavailable");
-                        }
+                Launch::File { path, title } => {
+                    let (Some(worker), Some(token)) = (&show, press.get()) else {
+                        return eprintln!("showFile: no current press or file viewer");
+                    };
+                    if !worker.offer((token, path.to_owned(), title.to_owned())) {
+                        eprintln!("showFile: viewer queue unavailable");
                     }
                 }
             });
