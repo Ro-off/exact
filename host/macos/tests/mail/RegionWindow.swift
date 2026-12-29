@@ -25,6 +25,8 @@ extension ExactMacAppDelegate {
       }
     }
     until("first frame") { host.firstFrameTime != nil && find("lines") != nil }
+    // Posted events need an AppKit window number, and a sheet needs a visible parent.
+    window.orderBack(nil)
     if !window.isKeyWindow { window.becomeKey() }
     window.layoutIfNeeded()
 
@@ -95,6 +97,49 @@ extension ExactMacAppDelegate {
       titleRow.height == 24 && titleRow.width == host.bounds.width,
       "title area \(titleRow) in \(host.bounds)")
 
+    let point = hit("strip").1
+    let other = NSWindow(
+      contentRect: window.frame, styleMask: .titled, backing: .buffered, defer: false)
+    func checkPress(_ owner: NSWindow, flags: NSEvent.ModifierFlags = [], distance: CGFloat = 25)
+      -> Bool
+    {
+      func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type,
+          location: NSPoint(x: point.x + (type == .leftMouseDragged ? distance : 0), y: point.y),
+          modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: owner.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        )!
+      }
+      NSApp.postEvent(event(.leftMouseUp), atStart: true)
+      NSApp.postEvent(event(.leftMouseDragged), atStart: true)
+      defer {
+        while NSApp.nextEvent(
+          matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true)
+          != nil
+        {}
+      }
+      return window.startsRegionDrag(event(.leftMouseDown))
+    }
+    if NSEvent.pressedMouseButtons & 1 == 0 {
+      let lost = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      precondition(!window.startsRegionDrag(lost))
+    }
+    let control = checkPress(window, flags: .control)
+    let foreign = checkPress(other)
+    let jitter = checkPress(window, distance: 1)
+    window.beginSheet(other)
+    precondition(window.attachedSheet === other)
+    let covered = checkPress(window)
+    window.endSheet(other)
+    until("sheet dismissal") { window.attachedSheet == nil }
+    precondition(
+      !control && !foreign && !covered && !jitter,
+      "unexpected drags control=\(control) foreign=\(foreign) covered=\(covered) jitter=\(jitter)")
+
     // Outside the region a press is the page's own.
     press("library", x: 250, moves: false, adding: "m")
     for name in ["gap", "title", "balanced", "handle", "lines"] { press(name, moves: true) }
@@ -113,10 +158,10 @@ extension ExactMacAppDelegate {
     // The region hears a press that does not move the window.
     for name in ["focusable", "wave", "card", "twice"] { press(name, moves: false, adding: "rm") }
     press("twice", clicks: 2, moves: false, adding: "rmd")
-    press("gap", clicks: 2, moves: false, adding: "R")
+    press("gap", clicks: 2, moves: false, adding: "rmR")
     press("strip", moves: true)
-    press("strip", moves: false, adding: "a")
-    press("strip", clicks: 2, moves: false, adding: "ab")
+    press("strip", moves: false, adding: "rma")
+    press("strip", clicks: 2, moves: false, adding: "rmab")
     press("label", x: 190, moves: false, adding: "rm")
 
     // A scroll bar takes the press that lands on it.

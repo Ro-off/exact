@@ -331,9 +331,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     // calls once its own "Save changes?" is answered. An action prop named `close` may be
     // bound, but calling it is refused as ambiguous (LLP 1089 D1, `syntax-call-ambiguous`).
     "close",
-    // @ref LLP 1069.010 — `setWindowOpacity(n)`: the session's window is drawn at that
-    // opacity, 0 to 1, as `BrowserWindow.setOpacity`. The Mac's; the web refuses it (a page
-    // has no window to fade).
+    // LLP 1258.001. Only macOS can run these commands on the issuing window.
+    // Other targets accept calls guarded by `if page.platform == "macos"`.
     "setWindowOpacity",
     "setWindowAlwaysOnTop",
     "setWindowIgnoreMouseEvents",

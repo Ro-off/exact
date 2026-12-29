@@ -333,6 +333,13 @@ extension ExactMacAppDelegate {
       let state = window.overlayState
       return !state.floating && !state.clickThrough && (asleep || state.opacity == 1)
     }
+    press("peek", in: host)
+    until("second fade") {
+      window.overlayState.floating && (asleep || window.alphaValue < 1)
+    }
+    press("cancelFade", in: host)
+    until("immediate restore") { !window.overlayState.floating }
+    precondition(window.alphaValue == 1 && !window.ignoresMouseEvents)
     precondition(sibling.overlayState == other)
     app.keyForTest = nil
     // The next page hides Share itself. Moving another command past it must

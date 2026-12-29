@@ -2879,7 +2879,7 @@ checks all three window buttons in both toolbar styles.
 window uses full-size content and hides the title, separator and three
 buttons before opening. Keep the titled, resizable, closable and
 miniaturizable style masks and the app menu. Require a literal
-`app-region="drag"` in the plan so a person can move the window.
+`app-region="drag"` on a box in every window view so a person can move the window.
 The AppKit display word carries the hidden buttons in bit 31, outside
 the display preferences. Report the title bar at (0, 0) with the page
 width and zero height. Test the frame and buttons with the player strip.
@@ -2889,9 +2889,11 @@ CSS's `app-region` on a box says whether its empty space moves the window.
 the box a view that takes hits. In the content area, the nearest region decides. A control,
 selectable text, a scroll bar or a box with its own pointer, swipe or
 focus handling inside the region keeps its press. On a draggable strip
-the window looks ahead for movement before calling
-`NSWindow.performDrag(with:)` with the original press. A release without
-movement delivers the click, including `press` and `dblclick`, to the page.
+the window uses the same four-point threshold as pointer drags before calling
+`NSWindow.performDrag(with:)` with the original press. A window drag sends
+no pointer events to ancestors. Below the threshold, deliver the usual
+pointer events to ancestors and keep `press` and `dblclick` on the page.
+Leave Control-clicks, covered windows and another window's events to AppKit.
 AppKit keeps its double-click action in the title bar.
 `isMovableByWindowBackground` would open the whole window to a drag.
 `mail::empty_space_in_a_region_moves_the_window` presses each kind of

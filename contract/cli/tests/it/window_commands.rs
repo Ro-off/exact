@@ -107,3 +107,19 @@ fn only_macos_controls_the_issuing_window() {
         );
     }
 }
+
+#[test]
+fn a_macos_guard_keeps_window_commands_portable() {
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action run:
+    if page.platform == "macos":
+      setWindowOpacity(0.5)
+      setWindowAlwaysOnTop(true)
+      setWindowIgnoreMouseEvents(false)
+  view:
+    button "Run" press=run
+"#;
+    super::speak_as::check_hosts_of((contract::MODULE_TARGETS, ""), source, 6, "");
+}

@@ -1233,7 +1233,7 @@ Unnamed windows do not save their frames. The main window saves its frame only i
 
 ### macOS window appearance
 
-For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. The window buttons are visible by default.
+For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
 

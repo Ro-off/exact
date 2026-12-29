@@ -760,11 +760,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SetWindowIgnoreMouseEvents(*on)
                 }
                 ("setWindowOpacity", [Value::Number(value), rest @ ..]) => {
-                    let duration = match rest {
-                        [] => 0.0,
-                        [Value::Number(ms)] if *ms >= 0.0 => *ms as f32,
-                        _ => f32::NAN,
-                    };
+                    let duration = fade_duration(rest);
                     // Refuse before rounding a value just outside the range back into it.
                     let opacity = if (0.0..=1.0).contains(value) {
                         *value as f32

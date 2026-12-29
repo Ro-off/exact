@@ -68,7 +68,8 @@ final class AppViewport {
     }
     window.keepTop(of: before)
     // An opaque title bar takes the hit before AppKit can ask the pressed view about dragging.
-    window.titlebarAppearsTransparent = cover || window.reservesWindowButtons
+    window.titlebarAppearsTransparent =
+      cover || window.reservesWindowButtons || window.hasHiddenWindowButtons
     fitting = false
     view.needsLayout = true
   }

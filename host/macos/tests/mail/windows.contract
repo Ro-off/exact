@@ -41,6 +41,10 @@ component App:
     setWindowAlwaysOnTop(true)
     setWindowIgnoreMouseEvents(true)
     setWindowOpacity(0.25, 800)
+  action cancelFade:
+    setWindowAlwaysOnTop(false)
+    setWindowIgnoreMouseEvents(false)
+    setWindowOpacity(1, 0)
   action restore:
     setWindowAlwaysOnTop(false)
     setWindowIgnoreMouseEvents(false)
@@ -107,6 +111,7 @@ component App:
                 button press=popOut testId=`open-${i}`:
                   text `Message ${i}`
           button "Peek" press=peek testId="peek"
+          button "Cancel" press=cancelFade testId="cancelFade"
           button "Restore" press=restore testId="restore"
           button "Orders" press=orders testId="orders"
           button press=again testId="again":

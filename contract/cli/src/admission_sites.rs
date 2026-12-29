@@ -543,14 +543,21 @@ fn check_node_features(
             if !exact_core_plan::calls_command(plan, name) {
                 continue;
             }
-            let site = map.and_then(|map| {
-                let actions = (0..plan.actions.len() as u32).map(ActionsId);
-                map.call_sites(plan, actions, |op, id| {
-                    op.op == Opcode::Command && plan.str(id) == name
+            let call = plan.actions.iter().enumerate().find_map(|(id, action)| {
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+                    .flatten()
+                    .collect();
+                ops.iter().enumerate().find_map(|(at, op)| {
+                    (op.op == Opcode::Command
+                        && plan.str(StrId(op.args[0] as u32)) == name
+                        && !exact_plan_analysis::page::excluded_by_page(
+                            plan, &ops, at, target, true,
+                        ))
+                    .then_some((ActionsId(id as u32), op.pc))
                 })
-                .into_iter()
-                .next()
             });
+            let Some((id, pc)) = call else { continue };
+            let site = map.and_then(|map| map.command(id, pc));
             let mut error = CompileError::from(contract_lower::LowerError {
                 id: "contract-module-target-unsupported",
                 message: format!("Remove `{name}` on {target} or use it in a macOS entry."),
