@@ -17,14 +17,11 @@ pub trait HostEvent {
     fn input(&self) -> Option<surface::Input<'_>>;
 }
 
-/// Android passes physical keys here. Contacts in canvas points arrive through the surface link.
+/// On Android, contacts and keys arrive through the surface link.
 #[cfg(feature = "device")]
 impl HostEvent for exact_game_session::DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
-        match self {
-            Self::Key(code, down) => Some(surface::Input::Key(surface::Key { code, down: *down })),
-            _ => None,
-        }
+        None
     }
 }
 
@@ -117,9 +114,8 @@ impl<S: Surface> Hosted<S> {
         for step in self.link.take_steps() {
             self.runner.input(step);
         }
-        #[cfg(feature = "edits")]
-        for edit in self.link.take_edits() {
-            self.runner.input(surface::Input::Edit(&edit));
+        for typed in self.link.take_typed() {
+            self.runner.input(typed.input());
         }
     }
     fn take_args(&mut self) {

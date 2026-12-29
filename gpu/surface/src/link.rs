@@ -1,5 +1,5 @@
 use crate::steps::Steps;
-use crate::{Input, Refusal, Rows};
+use crate::{Input, Key, Modifiers, Refusal, Rows};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -30,6 +30,38 @@ impl From<Full> for Refusal {
 #[cfg(feature = "capture")]
 pub type Capture = Box<dyn FnOnce(u32, u32, &[u8]) + Send>;
 
+/// A key or an edit that waits for the frame thread.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Typed {
+    Key {
+        code: String,
+        key: String,
+        down: bool,
+        modifiers: Modifiers,
+    },
+    #[cfg(feature = "edits")]
+    Edit(crate::Edit),
+}
+impl Typed {
+    pub fn input(&self) -> Input<'_> {
+        match self {
+            &Self::Key {
+                ref code,
+                ref key,
+                down,
+                modifiers,
+            } => Input::Key(Key {
+                key,
+                modifiers,
+                ..Key::new(code, down)
+            }),
+            #[cfg(feature = "edits")]
+            Self::Edit(edit) => Input::Edit(edit),
+        }
+    }
+}
+
 /// What a mount's host and its frame thread pass each other. Neither waits for the other.
 #[doc(hidden)]
 #[derive(Clone)]
@@ -51,8 +83,9 @@ struct Passed {
     messages: VecDeque<String>,
     bytes: usize,
     steps: Steps,
-    #[cfg(feature = "edits")]
-    edits: Vec<crate::Edit>,
+    typed: Vec<Typed>,
+    /// The codes of the keys that are down.
+    held: Vec<String>,
     #[cfg(feature = "edits")]
     edit_bytes: usize,
     described: Option<Rows>,
@@ -114,7 +147,27 @@ impl Link {
     pub fn take_steps(&self) -> Vec<Input<'static>> {
         self.passed().steps.take()
     }
-    /// Edits wait in order. Reserve a slot for cancelling a draft when the editor leaves.
+    /// Adds a key to those that wait, and answers whether the surface hears it. A press leaves the
+    /// last slot free, and the release of a press that waits or was taken always finds room.
+    pub fn key(&self, key: Key<'_>) -> bool {
+        let mut passed = self.passed();
+        let held = passed.held.iter().position(|code| code == key.code);
+        match held {
+            Some(at) if !key.down => drop(passed.held.swap_remove(at)),
+            None if !key.down => return false,
+            _ if passed.typed.len() >= MAX_MESSAGES - 1 => return held.is_some(),
+            Some(_) => {}
+            None => passed.held.push(key.code.into()),
+        }
+        passed.typed.push(Typed::Key {
+            code: key.code.into(),
+            key: key.key.into(),
+            down: key.down,
+            modifiers: key.modifiers,
+        });
+        true
+    }
+    /// Keys and edits wait in order. Reserve a slot for cancelling a draft when the editor leaves.
     #[cfg(feature = "edits")]
     pub fn edit(&self, edit: crate::Edit) -> bool {
         use crate::Edit;
@@ -124,21 +177,23 @@ impl Link {
             Edit::Delete { .. } => 0,
         };
         let cancel = matches!(&edit, Edit::Commit(text) if text.is_empty());
-        if passed.edits.len() >= MAX_MESSAGES - usize::from(!cancel)
+        if !cancel && passed.typed.len() >= MAX_MESSAGES - 1
             || bytes > MAX_MESSAGE_BYTES - passed.edit_bytes
         {
             return false;
         }
         passed.edit_bytes += bytes;
-        passed.edits.push(edit);
+        passed.typed.push(Typed::Edit(edit));
         true
     }
 
-    #[cfg(feature = "edits")]
-    pub fn take_edits(&self) -> Vec<crate::Edit> {
+    pub fn take_typed(&self) -> Vec<Typed> {
         let mut passed = self.passed();
-        passed.edit_bytes = 0;
-        std::mem::take(&mut passed.edits)
+        #[cfg(feature = "edits")]
+        {
+            passed.edit_bytes = 0;
+        }
+        std::mem::take(&mut passed.typed)
     }
 
     pub(crate) fn describe(&self, rows: Rows) {

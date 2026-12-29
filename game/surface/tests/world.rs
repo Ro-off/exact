@@ -326,21 +326,6 @@ fn arguments_that_a_surface_refuses_end_it() {
     assert_eq!(why.why.0, "no room");
 }
 
-#[cfg(feature = "device")]
-#[test]
-fn physical_keys_keep_their_code_and_direction() {
-    for down in [true, false] {
-        let key = exact_game_session::DeviceEvent::Key("ArrowUp".into(), down);
-        assert_eq!(
-            key.input(),
-            Some(surface::Input::Key(surface::Key {
-                code: "ArrowUp",
-                down
-            }))
-        );
-    }
-}
-
 #[cfg(feature = "edits")]
 #[test]
 fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
@@ -370,7 +355,7 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     assert_eq!(link.take_message(), None);
     assert!(link.edit(Edit::Commit("x".repeat(MAX_MESSAGE_BYTES))));
     assert!(!link.edit(Edit::Commit("y".into())));
-    link.take_edits();
+    link.take_typed();
     for _ in 1..MAX_MESSAGES {
         assert!(link.edit(Edit::Compose {
             text: "a".into(),
@@ -379,7 +364,7 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     }
     assert!(!link.edit(Edit::Commit("z".into())));
     assert!(link.edit(Edit::Commit(String::new())));
-    assert_eq!(link.take_edits().len(), MAX_MESSAGES);
+    assert_eq!(link.take_typed().len(), MAX_MESSAGES);
 }
 
 #[cfg(feature = "capture")]
