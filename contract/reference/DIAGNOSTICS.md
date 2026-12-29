@@ -3732,7 +3732,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=.
 ```
 
 ### `type-post-message`
@@ -5601,6 +5601,12 @@ component ErrPage:
 4:7 [route-guard-target-params] guard on route `secret` cannot redirect to `errPage` because target routes may not require path or query parameters
 ```
 
+### `route-handoff-target`
+
+```text
+Remove handoff=true on … or build for iOS.
+```
+
 ### `route-no-match`
 
 ```contract
@@ -6929,7 +6935,6 @@ Move `-exact-confirm-leave` to the content root of a component named by a route.
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -10926,6 +10931,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
 ### `grant-missing`
