@@ -61,6 +61,10 @@ impl Surface for Terminal {
                 }
             }
             surface::Input::Message("connect") => self.connect = true,
+            surface::Input::Key(key) if key.down => {
+                let heard = format!("{} {} {}", key.code, key.key, key.modifiers.control);
+                cx.send(heard).unwrap();
+            }
             _ => {}
         }
     }
@@ -249,6 +253,17 @@ fn a_surface_at_rest_wakes_for_its_page_and_for_its_own_thread() {
             did(&["one", "two", "draw"]);
             post("connect");
             did(&["draw", "draw $"]);
+
+            let modifiers = surface::Modifiers {
+                control: true,
+                ..Default::default()
+            };
+            assert!(drawn.key(surface::Key {
+                key: "c",
+                modifiers,
+                ..surface::Key::new("KeyC", true)
+            }));
+            did(&["KeyC c true", "draw"]);
         }));
         let at = monotonic_ns();
         assert!(main.lifecycle(Lifecycle::Destroy, 1_000_000 + at, at));
