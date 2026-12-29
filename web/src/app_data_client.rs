@@ -46,9 +46,8 @@ impl Client {
                 "app.ts holds its sources, but modules/web/index.mjs takes precedence. Move the exports of modules/web to app.ts".into(),
             ));
         }
-        let source = super::esm::read_module(&app.join(super::MODULE), super::MODULE)
-            .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
-            .map_err(refused)?;
+        let source = std::fs::read_to_string(app.join(super::MODULE))
+            .map_err(|e| refused(format!("cannot read app.ts: {e}")))?;
         let grants =
             exact_js_ts_build::check_app_grants(&source).map_err(|e| refused(e.message.into()))?;
         let lines = grants.map_or_else(Vec::new, |grants| grants.sockets);

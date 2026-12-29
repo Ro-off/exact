@@ -142,7 +142,11 @@ beforeAll(async () => {
     },
     websocket: {
       open(socket) { sockets.push(socket); socket.data = { heard: [], code: null }; },
-      message(socket, data) { socket.data.heard.push(data); socket.send('from server'); },
+      message(socket, data) { 
+        socket.data.heard.push(data);
+        // The longest message that a client takes, and a longer one.
+        socket.send(data === 'exact' ? 'a'.repeat(1 << 20) : data === 'long' ? 'a'.repeat((1 << 20) + 1) : 'from server');
+      },
       close(socket, code) { socket.data.code = code; },
     },
   });
@@ -320,6 +324,175 @@ test('a page that lists its connections admits the granted sockets', async () =>
   });
 }, 15000);
 
+test('a client stays within the limits of timers, sockets and messages', async () => {
+  const address = `ws://127.0.0.1:${server.port}/feed`;
+  site = published(app('limits', { dataActor: { scope: 'session-reset', sources: ['tried'] } }, {
+    'app.contract': `component App:
+  mutation got as shape string
+  action ask(what: string):
+    send got = tried(what)
+  view:
+    column:
+      text (match got { case some(s) => s, case none => "" }) testId="got"
+      button "Timers" press=ask("timers")
+      button "Sockets" press=ask("sockets")
+      button "Sends" press=ask("sends")
+      button "Wide" press=ask("wide")
+      button "Buffer" press=ask("buffer")
+      button "Receives" press=ask("receives")
+`,
+    'app.ts': `export const grants = "net.websocket ws://127.0.0.1:${server.port}"
+const MIB = 1024 * 1024
+// How often \`call\` ran before it threw, and why it did.
+function count(call: () => void): string {
+  let ran = 0
+  try { while (ran < 300) { call(); ran++ } } catch (error) { return ran + " " + (error as Error).message }
+  return ran + " without an error"
+}
+export async function tried(what: string): Promise<string> { return what + ": " + await attempt(what) }
+function attempt(what: string): Promise<string> {
+  if (what === "timers") {
+    const ids: ReturnType<typeof setTimeout>[] = []
+    const answer = count(() => { ids.push(setTimeout(() => {}, 60000)) })
+    ids.forEach((id) => clearTimeout(id))
+    return Promise.resolve(answer)
+  }
+  if (what === "sockets") {
+    const open: WebSocket[] = []
+    const answer = count(() => { open.push(new WebSocket("${address}", "v1")) })
+    open.forEach((socket) => socket.close())
+    return Promise.resolve(answer)
+  }
+  return new Promise((resolve) => {
+    const socket = new WebSocket("${address}", "v1"), heard: string[] = []
+    const done = (answer: string) => { resolve(answer); socket.close() }
+    socket.onerror = (event) => { heard.push((event as unknown as { message: string }).message) }
+    socket.onclose = ({ code }) => { resolve(heard.join() + " " + code) }
+    socket.onmessage = ({ data }) => { heard.push(String(String(data).length)); if (what === "receives") socket.send("long") }
+    socket.onopen = () => {
+      if (what === "sends") done(count(() => { socket.send("a".repeat(MIB)); socket.send("a".repeat(MIB + 1)) }))
+      else if (what === "wide") done(count(() => { socket.send("\u20ac".repeat(MIB / 2)) }))
+      else if (what === "buffer") done(count(() => { socket.send(new Uint8Array(MIB)) }))
+      else socket.send("exact")
+    }
+  })
+}
+`,
+  }));
+  await open(async ({ page, press }) => {
+    for (const [name, answer] of [
+      ['Timers', '256 dataActor has 256 timers waiting'],
+      ['Sockets', '8 dataActor has 8 sockets open'],
+      ['Sends', '0 A WebSocket message takes at most 1 MiB'],
+      ['Wide', '0 A WebSocket message takes at most 1 MiB'],
+      ['Buffer', '16 16 MiB wait to leave this WebSocket'],
+      ['Receives', '1048576,A WebSocket message exceeds 1 MiB 1006'],
+    ]) {
+      await press(name);
+      await page.getByTestId('got').getByText(`${name.toLowerCase()}: ${answer}`).waitFor();
+    }
+  });
+}, 30000);
+
+test('a grant for subdomains or for a scheme admits those addresses alone', async () => {
+  const { port } = server, dial = `component App:
+  mutation got as shape string
+  action ask(url: string):
+    send got = dial(url)
+  view:
+    column:
+      text (match got { case some(s) => s, case none => "" }) testId="got"
+      button "Below" press=ask("ws://a.b.localhost:${port}/feed")
+      button "Itself" press=ask("ws://b.localhost:${port}/feed")
+      button "Suffix" press=ask("ws://ab.localhost:${port}/feed")
+      button "Port" press=ask("ws://a.b.localhost:1/feed")
+      button "Scheme" press=ask("wss://a.b.localhost:${port}/feed")
+`;
+  const answers = grant => ({
+    'app.contract': dial,
+    'app.ts': `export const grants = "net.websocket ${grant}"
+export function dial(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    const socket = new WebSocket(url, "v1")
+    socket.onopen = () => { resolve("open " + url); socket.close() }
+    socket.onerror = (event) => { resolve((event as unknown as { message: string }).message + " " + url) }
+  })
+}
+`,
+  });
+  const actor = { dataActor: { scope: 'session-reset', sources: ['dial'] } };
+  for (const [name, grant, admitted, refused] of [
+    ['below', `ws://*.b.localhost:${port}`, ['Below'], ['Itself', 'Suffix', 'Port', 'Scheme']],
+    ['scheme', 'ws:', ['Below', 'Itself', 'Suffix'], ['Scheme']],
+  ]) {
+    site = published(app('grant-' + name, actor, answers(grant)));
+    await open(async ({ page, press }) => {
+      for (const [names, answer] of [[admitted, 'open '], [refused, 'Add `net.websocket ']]) for (const name of names) {
+        await press(name);
+        const url = dial.split(`"${name}" press=ask("`)[1].split('"')[0];
+        await until(name, async () => {
+          const text = await page.getByTestId('got').textContent();
+          return text.startsWith(answer) && text.endsWith(' ' + url);
+        });
+      }
+      expect(sockets.length).toBe(admitted.length);
+    });
+  }
+}, 30000);
+
+const LEAVING = `routes nav:
+  home "/" Home
+
+component App:
+  mutation got as shape string
+  action start:
+    send got = dial()
+  action leave:
+    nav = reset(nav, path("home"))
+  action save:
+    saveFile("report", "app:/data/7", "Tea.pdf")
+  view:
+    main:
+      button "Start" press=start
+      button "Leave" press=leave
+      button "Download" press=save
+      outlet
+
+component Home:
+  view:
+    text "Home"
+`;
+
+test('app-sources saves a file beside a client, and an error that ends the client is its last event', async () => {
+  const text = `// ${'A longer app.ts than a page without app-sources takes. '.repeat(6000)}
+export const grants = "net.websocket ws://127.0.0.1:${server.port}"
+export function dial(): string {
+  const socket = new WebSocket("ws://127.0.0.1:${server.port}/feed", "v1"), heard: string[] = []
+  Object.assign(window, { heard })
+  socket.onopen = () => { heard.push("open") }
+  socket.onerror = () => {
+    heard.push("error")
+    Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Leave")?.click()
+  }
+  socket.onclose = () => { heard.push("close") }
+  return "dialled"
+}
+export function saveFile(path: string, name: string) { Object.assign(window, { saved: [path, name] }) }
+`;
+  site = published(app('saves', { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['dial'] } }, { 'app.contract': LEAVING, 'app.ts': text }));
+  await open(async ({ page, press }) => {
+    await press('Download');
+    await page.waitForFunction(() => window.saved);
+    expect(await page.evaluate(() => window.saved)).toEqual(['app:/data/7', 'Tea.pdf']);
+    await press('Start');
+    await page.waitForFunction(() => window.heard?.includes('open'));
+    sockets[0].terminate();
+    await page.waitForFunction(() => window.heard.includes('error'));
+    // The close event follows the error in the same task.
+    expect(await page.evaluate(() => window.heard)).toEqual(['open', 'error']);
+  });
+}, 15000);
+
 test('the build refuses what a client on the web cannot do', () => {
   const words = "export const grants = 'net.websocket local-network'\nexport function add(t: string) { return t }\nexport function list() { return '' }\nexport function hold() { return '' }\nexport function plain() { return '' }";
   const refused = (name, reason, manifest, files) => {
@@ -327,6 +500,12 @@ test('the build refuses what a client on the web cannot do', () => {
     expect(out.ok).toBe(false);
     expect(out.text).toContain(reason);
   };
+  const crate = { rust: { module: { package: 'client-logic' } } }, trusted = { modules: ['app-sources'] };
+  refused('account', 'or remove auth', { auth: {} });
+  refused('crate', 'or remove rust', crate);
+  refused('crate-in-page', 'or remove rust', { ...crate, ...trusted });
+  mkdirSync(join(root, 'module/modules/web'), { recursive: true });
+  refused('module', 'modules/web/index.mjs takes precedence', trusted, { 'modules/web/index.mjs': 'export const implementation = () => ({})' });
   refused('baked', 'A session actor cannot run during render=build', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
   refused('network', 'local network', {}, { 'app.ts': words });
   refused('undeclared', 'WebSocket', { dataActor: undefined }, { 'app.ts': words.replace('net.websocket local-network', 'clock').replace("return ''", "return new WebSocket('wss://a.example').url") });

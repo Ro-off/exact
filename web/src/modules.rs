@@ -1179,7 +1179,11 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
     let login = pick(m.account_sources, ",login:accountSource");
-    let command = if m.account_sources {
+    // `saveFile` belongs to the instance that answers `pickFiles` and `shareFiles`.
+    let client = plan.facts.app_module.client.is_some() && crate::commands::saves_file(plan);
+    let command = if client {
+        "function moduleCommand([ext,op,args]){(ext==='app'?$pageSources().then(app=>app[op](...args)):$modReady.then(h=>h?.command(ext,op,args))).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
+    } else if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
         $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     } else {

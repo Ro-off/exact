@@ -42,7 +42,7 @@ function $clientOpen(){
     if(sockets.size===8)throw RangeError('dataActor has 8 sockets open. Close one before opening another');
     const id=++last,socket=new WebSocket(url,protocols?protocols.split(','):[]);
     // A connection that ended without a closing handshake has the code 1006 (RFC 6455, 7.1.5).
-    const lose=why=>{drop(socket);try{run(id,why,'error');}finally{sockets.delete(id);run(id,'','close',1006);}};
+    const lose=why=>{drop(socket);try{run(id,why,'error');}finally{sockets.delete(id);if(!signal.aborted)run(id,'','close',1006);}};
     sockets.set(id,{socket,lose});
     socket.binaryType='arraybuffer';
     socket.onopen=()=>run(id,socket.protocol,'open');

@@ -104,6 +104,7 @@ pub(crate) fn specialize(
     let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
+    let client = client::Client::read(manifest, app)?;
     // Trusted sources run the crate in the page, beside app.ts. Without app.ts it runs once, here.
     let in_page = crate::modules::app_sources(manifest) && app.join(MODULE).is_file();
     if let Some(package) = manifest["rust"]["module"]["package"]
@@ -114,7 +115,6 @@ pub(crate) fn specialize(
         *compiled = plan;
         return Ok(Some(Input::Wasm(digest)));
     }
-    let client = client::Client::read(manifest, app)?;
     let entry = compiled
         .resources
         .iter()
