@@ -256,10 +256,8 @@ impl<'a> Reading<'a> {
     }
 }
 
-pub(super) fn hint_text(node: &Node) -> Option<Expr> {
+pub(super) fn hint_text(node: &Node) -> Result<Option<Expr>, LowerError> {
     extract_node(&mut node.clone(), Reading::Blocks)
-        .ok()
-        .flatten()
 }
 
 /// Extract a merged label expression from `nodes` (returning `Ok(None)` when subtree yields no text),
@@ -330,13 +328,18 @@ fn extract_element(node: &mut Node, reading: Reading<'_>) -> Result<Option<Expr>
     }
     let interactive = tag == "label" || kind(tag, attrs).is_some();
     // Explicit child `aria-label` or `alt` takes precedence as this subtree's label.
-    if let Some(label) = own_label(attrs) {
+    let is_text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
+    if let Some(mut label) = own_label(attrs) {
+        if is_text && !matches!(reading, Reading::Label(_)) {
+            if let Some(text) = positional.first() {
+                label = crate::labelled_by::fallback(label, as_string_expr(text, *span));
+            }
+        }
         if !interactive {
             mark_aria_hidden(attrs, children, *span);
         }
         return Ok(Some(while_shown(label, visibility, *span)));
     }
-    let is_text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
     let reading = match (reading, is_text) {
         (Reading::Blocks, true) => Reading::Runs,
         _ => reading,

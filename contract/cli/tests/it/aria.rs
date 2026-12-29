@@ -836,9 +836,84 @@ component App:
             button "Save" press=save -exact-return-presses="default" interestfor="tip" aria-describedby="tip"
 "#;
     hint_plan(source, "ios").unwrap();
+    let nested = source.replace(
+        r#"text "Save the draft" id="tip" popover="hint""#,
+        "box id=\"tip\" popover=\"hint\":\n            header:\n              h1 \"Save the draft\"",
+    );
+    let report = contract::CompileSession::new().check_path_source_for_target(
+        std::path::Path::new("app.contract"),
+        &nested,
+        Some("ios"),
+    );
+    assert!(
+        report.ok
+            && !report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.id == "lower-header-nested"),
+        "{:?}",
+        report.diagnostics
+    );
     let earlier = source.replace(
         "          text",
         "          text \"Before\"\n          text",
     );
     assert!(hint_plan(&earlier, "ios").is_err());
+}
+
+#[test]
+fn an_empty_hint_label_falls_back_to_the_visible_text() {
+    let source = r#"component App:
+  state label = ""
+  action save:
+    label = "Saved"
+  view:
+    column:
+      button "Save" testId="save" press=save aria-describedby="tip"
+      text "Save draft" aria-label=label id="tip" role="tooltip" popover="hint"
+"#;
+    for host in ["ios", "macos", "android"] {
+        let mut r = run(hint_plan(source, host).unwrap());
+        let description = |r: &Runner<NoData>| prop(r, "save", PropId::AccessibilityHint);
+        assert_eq!(description(&r).as_deref(), Some("Save draft"), "{host}");
+        r.dispatch(view_of(&r, "save"), Event::Press).unwrap();
+        assert_eq!(description(&r).as_deref(), Some("Saved"), "{host}");
+    }
+}
+
+#[test]
+fn macos_interestfor_can_show_a_picture_or_a_list_without_a_description() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Save" interestfor="tip"
+      box id="tip" popover="hint":
+        for word in ["Save", "Draft"] key=word:
+          text word
+"#;
+    hint_plan(source, "macos").unwrap();
+    let picture = source.split_once("        for").unwrap().0.to_owned()
+        + "        image \"sf:star\" alt=\"\"\n";
+    hint_plan(&picture, "macos").unwrap();
+    let described = source.replace("button", "button aria-describedby=\"tip\"");
+    let errors = hint_plan(&described, "macos").err().unwrap();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("`for`") && e.message.contains("aria-label")));
+}
+
+#[test]
+fn ios_names_the_hint_that_hide_popover_cannot_close() {
+    let source = r#"component App:
+  action closeIt:
+    hidePopover("tip")
+  view:
+    column:
+      button "Save" interestfor="tip" press=closeIt
+      text "Draft" id="tip" popover="hint"
+"#;
+    let errors = hint_plan(source, "ios").err().unwrap();
+    assert!(errors.iter().any(|e| e.span.line == 7
+        && e.message.contains("hidePopover")
+        && e.message.contains("tip")));
 }

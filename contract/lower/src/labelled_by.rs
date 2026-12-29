@@ -296,7 +296,7 @@ fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Expr> {
 }
 
 /// The value of an attribute without the type of the prop that it came through.
-fn untyped(mut e: &Expr) -> &Expr {
+pub(super) fn untyped(mut e: &Expr) -> &Expr {
     while let Expr::Typed(value, ..) = e {
         e = value;
     }
@@ -353,7 +353,9 @@ fn bind(
         for node in nodes {
             let hint = describes
                 && matches!(node, Node::Element { attrs, .. } if crate::menu_rows::hint(attrs));
-            let hint_text = hint.then(|| crate::a11y_merge::hint_text(node)).flatten();
+            let hint_text = hint
+                .then(|| crate::a11y_merge::hint_text(node).ok().flatten())
+                .flatten();
             let (tag, attrs, positional, children, instance, span) = match node {
                 Node::Let {
                     name, value, body, ..
@@ -573,7 +575,7 @@ fn write(attrs: &mut Vec<Attr>, from: &str, link: &Link, in_label: bool) {
     }
 }
 
-fn fallback(value: Expr, other: Expr) -> Expr {
+pub(super) fn fallback(value: Expr, other: Expr) -> Expr {
     if let Expr::Str(ref s, _) = value {
         return if s.is_empty() { other } else { value };
     }
