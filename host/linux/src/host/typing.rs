@@ -574,15 +574,22 @@ impl<
     /// Type a key into `field`, at the end of its text: a key that types a character adds
     /// it, and Backspace takes the last away.
     fn edit(&mut self, field: u32, name: &str) {
-        let old = self.field_text(field).to_string();
-        let mut text = old.clone();
-        let mut characters = name.chars();
-        match (characters.next(), characters.next()) {
-            (Some(character), None) => text.push(character),
-            _ if name == "Backspace" && text.pop().is_some() => {}
-            _ => return,
+        let old = self.field_text(field);
+        let text = match name {
+            "Backspace" => old
+                .char_indices()
+                .next_back()
+                .map(|(end, _)| old[..end].to_owned()),
+            key if key.chars().count() == 1 => {
+                let limit = self.companion.node(field).and_then(|m| m.maxlength());
+                let fits = exact_core_engine::fit_field(limit, [old, ""], key);
+                (!fits.is_empty()).then(|| [old, key].concat())
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
+            self.type_text(field, text);
         }
-        self.type_within_limit(field, &old, text);
     }
 
     /// Type the text the system's keyboard gave. It was made of the text the keyboard opened
