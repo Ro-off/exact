@@ -977,7 +977,12 @@ impl Paragraph {
             self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
         }
         let p = self.prepared.as_ref().unwrap();
-        if f.intrinsic() && self.inline_floats.is_empty() && f.rects().is_empty() {
+        // A line beside floats is measured below, which adds their widths to it.
+        let beside_floats = !self.inline_floats.is_empty()
+            || self.leading_float_run != [Z; 2]
+            || self.leading_float_peak != Z
+            || !f.rects().is_empty();
+        if f.intrinsic() && !beside_floats {
             match self
                 .job
                 .try_intrinsic_width(p, self.shaper.capabilities(), budget)
