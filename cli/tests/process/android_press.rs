@@ -104,6 +104,11 @@ fn press_android_runs_an_action_in_the_app_in_front() {
             "session.refused",
             "Install a development build",
         ),
+        (
+            "    Failure while dumping the activity: java.io.IOException: Timeout\n",
+            "session.refused",
+            "did not answer the press of \"qty\" in time",
+        ),
     ] {
         write("answer", answer);
         refused(&zero, id, why);

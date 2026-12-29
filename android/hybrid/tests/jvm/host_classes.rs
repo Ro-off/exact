@@ -176,7 +176,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(
-            activity.contains("extends exact.android.images.SourcePictureActivity"),
+            activity.contains("extends exact.android.DumpActivity"),
             selected
         );
         assert_eq!(host.join("images/SourcePictures.class").exists(), selected);

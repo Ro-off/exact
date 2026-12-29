@@ -89,6 +89,12 @@ fn in_front<'a>(activities: &'a str, package: &str) -> Option<&'a str> {
 fn answered(dump: &str, target: &str, name: Option<&str>) -> Result<(), Refusal> {
     let mut lines = dump.lines().map(str::trim_start);
     let Some(answer) = lines.find_map(|line| line.strip_prefix("press ")) else {
+        // The system waits a few seconds for the app, whose main thread may still run the press.
+        if dump.contains("Failure while dumping the activity: java.io.IOException: Timeout") {
+            let message = format!("the app did not answer the press of {target:?} in time. Read the screen before you press again");
+            let late = refusal(ids::SESSION_REFUSED, message);
+            return Err(Box::new(late.lost("The press may still run.")));
+        }
         let message = "the installed app does not answer `exact press`. Install a development build, which `exact build android` makes without --profile";
         return Err(refusal(ids::SESSION_REFUSED, message));
     };

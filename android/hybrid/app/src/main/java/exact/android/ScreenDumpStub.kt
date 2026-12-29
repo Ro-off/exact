@@ -3,6 +3,7 @@ package exact.android
 
 import java.io.PrintWriter
 
-internal const val SCREEN_DUMP = false
+typealias DumpActivity = exact.android.images.SourcePictureActivity
 
 internal inline fun ExactActivity.dumpScreen(writer: PrintWriter, args: Array<String>?) {}
+internal inline fun DumpActivity.noteRefusal(error: String) {}

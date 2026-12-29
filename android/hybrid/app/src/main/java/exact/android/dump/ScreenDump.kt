@@ -5,9 +5,17 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
+import exact.android.images.SourcePictureActivity
 import java.io.PrintWriter
 
-internal const val SCREEN_DUMP = true
+open class DumpActivity : SourcePictureActivity() {
+    /** The session's last error. Only the owner's thread uses it. */
+    internal var refusal = ""
+}
+
+internal fun DumpActivity.noteRefusal(error: String) {
+    refusal = error
+}
 
 /** Answers `dumpsys activity <package>`, and `press <testId> [<action>]` after it for `exact press android`. */
 internal fun ExactActivity.dumpScreen(writer: PrintWriter, args: Array<String>?) {
