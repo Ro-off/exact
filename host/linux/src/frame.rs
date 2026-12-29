@@ -389,15 +389,8 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
-impl Picture {
-    /// The picture's shape filled with `ink`.
-    pub(crate) fn tinted(&self, ink: u32) -> Self {
-        let fill = |rgba| (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255);
-        Self {
-            pixels: self.pixels.iter().copied().map(fill).collect(),
-            ..*self
-        }
-    }
+fn tinted(rgba: u32, ink: u32) -> u32 {
+    (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -433,7 +426,19 @@ fn taps(size: u32, dest: i32, i: usize) -> [usize; 8] {
 }
 
 #[cfg(feature = "smooth-pictures")]
-fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> u32 {
+fn filtered<const N: usize>(
+    pixels: [u32; N],
+    weights: [u32; N],
+    scale: u32,
+    tint: Option<u32>,
+) -> u32 {
+    if let Some(ink) = tint {
+        // All taps have the same ink. Round each masked alpha before averaging.
+        let coverage = (0..N)
+            .map(|i| weights[i] * (tinted(pixels[i], ink) & 255))
+            .sum::<u32>();
+        return (ink & !255) | ((coverage + scale / 2) / scale);
+    }
     if N == 4 && pixels == [pixels[0]; N] {
         return pixels[0];
     }
@@ -821,7 +826,7 @@ impl Frame {
             pixels,
         };
         let dest = Rect::new(left, top, width as i32 * dx, height as i32 * dy);
-        self.smooth(&source, dest, &[shape], clip, |pixel, rgba, _, _| {
+        self.smooth(&source, None, dest, &[shape], clip, |pixel, rgba, _, _| {
             *pixel = opaque(rgba)
         });
         true
@@ -830,7 +835,7 @@ impl Frame {
     /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
     /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
     pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
-        self.blit(picture, rect, &[], clip, (255, 0), Sampling::Nearest);
+        self.blit(picture, rect, &[], clip, (255, 0, None), Sampling::Nearest);
     }
 
     pub(crate) fn blit(
@@ -839,12 +844,12 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
-        layer: (u32, u32),
+        layer: (u32, u32, Option<u32>),
         sampling: Sampling,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
         let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
-        let alpha = layer.0;
+        let (alpha, _, tint) = layer;
         #[cfg(feature = "smooth-pictures")]
         let (mask, clip, draw) = {
             let background = layer.1;
@@ -893,7 +898,7 @@ impl Frame {
                     let opacity = circle_alpha(bounds, dest.x + x as i32, dest.y + y as i32, alpha);
                     // Cover the background with the sample before applying the rim once.
                     let rgba = if background & 255 != 0 && rgba & 255 != 255 {
-                        filtered([rgba, background], [255, 255 - (rgba & 255)], 255)
+                        filtered([rgba, background], [255, 255 - (rgba & 255)], 255, None)
                     } else {
                         rgba
                     };
@@ -914,7 +919,7 @@ impl Frame {
                 if dest.is_empty() {
                     return;
                 }
-                return self.smooth(src, dest, mask, clip, draw);
+                return self.smooth(src, tint, dest, mask, clip, draw);
             }
             _ => {}
         }
@@ -923,10 +928,12 @@ impl Frame {
             let samples = &src.pixels[src_y * w..][..w];
             for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
+                let rgba = samples[src_x];
+                let rgba = tint.map_or(rgba, |ink| tinted(rgba, ink));
                 #[cfg(feature = "smooth-pictures")]
-                draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
+                draw(pixel, rgba, dx, (y - dest.y) as usize);
                 #[cfg(not(feature = "smooth-pictures"))]
-                blend(pixel, faded(samples[src_x], alpha));
+                blend(pixel, faded(rgba, alpha));
             }
         });
     }
@@ -935,6 +942,7 @@ impl Frame {
     fn smooth(
         &mut self,
         src: &Picture,
+        tint: Option<u32>,
         dest: Rect,
         mask: &Mask,
         clip: Clip,
@@ -951,7 +959,7 @@ impl Frame {
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
                     let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64], 65536), i, j);
+                    paint(pixel, filtered(samples, [1024; 64], 65536, tint), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);
@@ -963,7 +971,7 @@ impl Frame {
                     let (x, y) = (256 - fx, 256 - fy);
                     paint(
                         pixel,
-                        filtered(colors, [x * y, fx * y, x * fy, fx * fy], 65536),
+                        filtered(colors, [x * y, fx * y, x * fy, fx * fy], 65536, tint),
                         i,
                         j,
                     );

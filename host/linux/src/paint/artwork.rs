@@ -30,7 +30,8 @@ pub(super) fn draw(
         };
         if let Some(picture) = artwork.artist.borrow_mut().draw(&art) {
             let nearest = crate::frame::Sampling::Nearest;
-            frame.blit(&picture, dest, &[], grid.clip(clip), (alpha, 0), nearest);
+            let clip = grid.clip(clip);
+            frame.blit(&picture, dest, &[], clip, (alpha, 0, None), nearest);
         }
     };
     if let Some(symbol) = artwork.symbols.get(&id) {
