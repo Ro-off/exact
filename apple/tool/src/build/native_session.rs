@@ -212,6 +212,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.canvas_capture {
+            return Err(Failure::check(
+                "command.captureScreenshot requires the iOS product builder to link the surface and PNG writer",
+            ));
+        }
         if commands.restart {
             return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
         }
@@ -415,6 +420,7 @@ impl Host {
         hooks.frame_timers = selection::frame_timers(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
+        hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
