@@ -430,6 +430,22 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
     let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    // The plan interns bytecode. Two component labels that read only shared
+    // state can use one reader, even when their components have different keys.
+    if d.owner.is_some()
+        && !local
+        && matches!(
+            plan.type_(d.ty).kind,
+            exact_plan::TypeKind::Bool | exact_plan::TypeKind::String
+        )
+    {
+        id = *plan
+            .facts
+            .shared_derives
+            .borrow_mut()
+            .entry((d.body, d.ty, d.unsettled))
+            .or_insert(id);
+    }
     let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
