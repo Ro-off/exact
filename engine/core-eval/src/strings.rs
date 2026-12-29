@@ -339,12 +339,9 @@ pub fn pieces(s: &str, sep: &str) -> usize {
 /// the pieces between its matches, left to right, none overlapping. An
 /// empty `sep` splits into code units, each made well formed on its own
 /// (an astral character's halves are two U+FFFD), and `""` into none.
-pub fn split(s: &str, sep: &str) -> Vec<String> {
-    split_into(s, sep, 0)
-}
-
-pub(crate) fn split_into<'a, T: From<&'a str>>(s: &'a str, sep: &str, capacity: usize) -> Vec<T> {
-    let mut out = Vec::with_capacity(capacity);
+/// `count` is what [`pieces`] gives.
+pub(crate) fn split<'a, T: From<&'a str>>(s: &'a str, sep: &str, count: usize) -> Vec<T> {
+    let mut out = Vec::with_capacity(count);
     if sep.is_empty() {
         for (at, c) in s.char_indices() {
             if c.len_utf16() == 2 {

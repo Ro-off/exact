@@ -748,7 +748,7 @@ impl Args<'_> {
         let values = if count == 1 {
             alloc::vec![self.values[0].clone()]
         } else {
-            strings::split_into(self.text(0)?, self.text(1)?, count)
+            strings::split(self.text(0)?, self.text(1)?, count)
         };
         keep_list(values, self.pc)
     }
