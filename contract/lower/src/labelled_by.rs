@@ -320,7 +320,7 @@ struct Found<'a> {
     /// The elements with each ID.
     titles: BTreeMap<String, Vec<Title>>,
     /// The ids that an interest invoker can name in its own component.
-    local: BTreeMap<(u32, String), Vec<Title>>,
+    by_instance: BTreeMap<(u32, String), Vec<Title>>,
     /// A title can read a view binding outside the control's scope.
     lets: Vec<(&'a str, &'a Expr)>,
     /// The attributes of each element with a reference, whether that is one to a name, whether
@@ -453,7 +453,7 @@ fn bind(
                     span,
                     hint,
                 };
-                if let Some(local) = found.local.get_mut(&(instance, id.clone())) {
+                if let Some(local) = found.by_instance.get_mut(&(instance, id.clone())) {
                     local.push(title.clone());
                 }
                 let titles = found.titles.entry(id).or_default();
@@ -484,7 +484,7 @@ fn bind(
             } = node
             {
                 if let Some(id) = crate::menu_rows::literal(attrs, "interestfor") {
-                    found.local.entry((*instance, id.into())).or_default();
+                    found.by_instance.entry((*instance, id.into())).or_default();
                 }
             }
         }
@@ -494,7 +494,7 @@ fn bind(
     );
     for (attrs, named, in_label, place, span, instance) in found.controls {
         let mut refer = |from, to, in_label| {
-            let ids = references(attrs, from, &found.titles, &found.local, instance)?;
+            let ids = references(attrs, from, &found.titles, &found.by_instance, instance)?;
             let link = Link {
                 control: (span, to),
                 place: place.clone(),
@@ -518,14 +518,14 @@ fn references(
     attrs: &[Attr],
     from: &str,
     titles: &BTreeMap<String, Vec<Title>>,
-    local: &BTreeMap<(u32, String), Vec<Title>>,
+    by_instance: &BTreeMap<(u32, String), Vec<Title>>,
     instance: u32,
 ) -> Option<Vec<Vec<Title>>> {
     let reference = attr(attrs, from)?;
     let hint = crate::menu_rows::literal(attrs, "interestfor");
     let named = |id: &str| {
         if from == "aria-describedby" && hint == Some(id) {
-            let choices = local
+            let choices = by_instance
                 .get(&(instance, id.into()))
                 .map_or(&[][..], Vec::as_slice);
             // Keep collisions for the repeated-id diagnostic.
