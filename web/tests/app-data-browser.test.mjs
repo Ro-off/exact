@@ -1360,10 +1360,12 @@ component App:
     await page.evaluate(() => document.getSelection().removeAllRanges());
     await page.getByText('Selected:', {exact:true}).waitFor();
     const report = record => page.evaluate(value => exact.surfaceRecord('selection', value), record);
+    await report('{"words":"east"}');
+    const east = page.getByText('Selected: east', {exact:true});
+    await east.waitFor();
     await report('{"words":42}');
     await page.getByText('Unreadable selection').waitFor();
     await report('{"words":"east"}');
-    const east = page.getByText('Selected: east', {exact:true});
     await east.waitFor();
     await page.evaluate(() => {
       exact.surfaceRecord('selection', JSON.stringify({words:'too large', extra:'é'.repeat(8 << 20)}));
