@@ -110,7 +110,16 @@ extension ExactWindow {
     self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
     backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
-    if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+    if macosCanHideButtons, named, Self.options["trafficLights"] as? Bool == false {
+      styleMask.insert(.fullSizeContentView)
+      titleVisibility = .hidden
+      titlebarAppearsTransparent = true
+      titlebarSeparatorStyle = .none
+      for button in [ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        standardWindowButton(button)?.isHidden = true
+      }
+      setContentSize(contentRect.size)
+    } else if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
       titleVisibility = .hidden
       titlebarAppearsTransparent = true
       titlebarSeparatorStyle = .none
@@ -138,8 +147,15 @@ extension NSSize {
 }
 
 extension NSWindow {
+  var hasHiddenWindowButtons: Bool {
+    macosCanHideButtons && self is ExactWindow
+      && standardWindowButton(.closeButton)?.isHidden == true
+      && ExactWindow.options["trafficLights"] as? Bool == false
+  }
+
   var reservesWindowButtons: Bool {
     macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
+      && !hasHiddenWindowButtons
   }
 
   /// Keeps the height of an open or restored window after its title bar changed. An opening window

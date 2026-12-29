@@ -1,4 +1,5 @@
 extension NSWindow {
+  var hasHiddenWindowButtons: Bool { false }
   var reservesWindowButtons: Bool { false }
 }
 

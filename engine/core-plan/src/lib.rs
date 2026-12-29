@@ -97,6 +97,10 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+/// AppKit reports a full-width, zero-height title bar in the window display word.
+/// This geometry bit is outside the display preferences mask.
+pub const NO_WINDOW_BUTTONS: u32 = 1 << 31;
+
 pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
     "setWindowOpacity",
     "setWindowAlwaysOnTop",

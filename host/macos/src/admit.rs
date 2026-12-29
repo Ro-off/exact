@@ -754,6 +754,17 @@ fn macos_checker<'a>(
         };
         let general = |message| vec![refusal(message, None)];
         let config = config.as_ref().map_err(|r| vec![r.clone()])?;
+        if !config.window.traffic_lights {
+            use exact_core_plan::{native_tables::literal_string, BindingKey};
+            if !plan.bindings.iter().any(|b| {
+                b.is_prop(exact_schema::PropId::AppRegion)
+                    && literal_string(plan, b.expr) == Some("drag")
+            }) {
+                return Err(general(
+                    r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a strip so the window can move."#.into(),
+                ));
+            }
+        }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)

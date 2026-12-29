@@ -56,7 +56,7 @@ final class AppViewport {
     guard let window = view.window,
       window.contentView === view || pageBesideSidebar(window) === view
     else { return }
-    let full = keepsMacTitleBar(window, cover) || cover
+    let full = keepsMacTitleBar(window, cover) || cover || window.hasHiddenWindowButtons
     guard window.styleMask.contains(.fullSizeContentView) != full else { return }
     // AppKit lays out synchronously while changing the style mask.
     fitting = true

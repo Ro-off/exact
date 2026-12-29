@@ -2857,6 +2857,15 @@ leave the empty toolbar in place.
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 
+`host.macos.window.trafficLights` defaults to true. When false, a named
+window uses full-size content and hides the title, separator and three
+buttons before opening. Keep the titled, resizable, closable and
+miniaturizable style masks and the app menu. Require a literal
+`app-region="drag"` in the plan so a person can move the window.
+The AppKit display word carries the hidden buttons in bit 31, outside
+the display preferences. Report the title bar at (0, 0) with the page
+width and zero height. Test the frame and buttons with the player strip.
+
 CSS's `app-region` on a box says whether its empty space moves the window.
 `drag` and `no-drag` are states of the box's `Authored` row, and either gives
 the box a view that takes hits. In the content area, the nearest region decides. A control,

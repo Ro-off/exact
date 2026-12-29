@@ -82,6 +82,19 @@ extension ExactMacAppDelegate {
       }
     }
 
+    precondition(
+      window.styleMask.isSuperset(of: [
+        .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView,
+      ]))
+    precondition(window.titlebarAppearsTransparent && window.titlebarSeparatorStyle == .none)
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      precondition(window.standardWindowButton(button)?.isHidden == true)
+    }
+    let titleRow = place("library")
+    precondition(
+      titleRow.height == 24 && titleRow.width == host.bounds.width,
+      "title area \(titleRow) in \(host.bounds)")
+
     // Outside the region a press is the page's own.
     press("library", x: 250, moves: false, adding: "m")
     for name in ["gap", "title", "balanced", "handle", "lines"] { press(name, moves: true) }

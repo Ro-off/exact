@@ -39,7 +39,7 @@ extension ExactWindow {
   /// Look ahead without taking the release away from the view that owns the click.
   func startsRegionDrag(_ event: NSEvent) -> Bool {
     guard event.type == .leftMouseDown, let host = sessionView,
-      contentLayoutRect.contains(event.locationInWindow),
+      hasHiddenWindowButtons || contentLayoutRect.contains(event.locationInWindow),
       macMovesWindow(host.contentHit(at: event.locationInWindow)) == true,
       let next = nextEvent(
         matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture,
