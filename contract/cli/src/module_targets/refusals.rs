@@ -378,7 +378,17 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+    let clicks = local::notification_clicks(plan);
+    let message = if clicks && !matches!(target, "ios" | "macos") {
+        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    } else if clicks
+        && !plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::NOTIFICATIONS
+                && plan.str(m.declared) == local::SCHEDULE
+        })
+    {
+        "Use notificationclick with scheduleLocal in the same app.".into()
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
         && local::routed_reminders(plan)
     {
         format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
@@ -423,10 +433,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if operation == WRITE_IMAGE {
         let instead = match target {
             "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            "windows" => "copy text with `copyText`, or write the picture from a Rust file of the app",
             _ => return None,
         };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."));
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux, Windows and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",

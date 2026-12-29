@@ -67,6 +67,11 @@ pub(super) fn select(
     ));
     let show_file = captured || exact_core_plan::show_file_required(plan);
     reject_if!(limited && show_file => ("command.showFile", "Use a standalone UIKit app for `showFile`, or offer a web link."));
+    let restart = exact_core_link::plan_restarts_session(plan);
+    reject_if!(limited && restart => (
+        "command.restartSession",
+        "restartSession requires a standalone UIKit window. Close and reopen this window instead.",
+    ));
     let share = captured || uses_share(plan);
     let motion_results = exact_core_plan::uses_motion_results(plan);
     reject_if!(limited && motion_results => (
@@ -163,6 +168,7 @@ pub(super) fn select(
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
+        restart: captured || restart,
         motion_results: captured || motion_results,
         selection_results,
         text_ranges,
@@ -252,6 +258,7 @@ pub(super) struct Commands {
     pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub restart: bool,
     pub motion_results: bool,
     pub selection_results: bool,
     pub text_ranges: bool,
@@ -268,6 +275,15 @@ pub(super) struct Commands {
 }
 
 impl Commands {
+    pub(super) fn requires_direct_session(&self) -> bool {
+        self.share
+            || self.show_file
+            || self.open_url
+            || self.flash
+            || self.show_picker
+            || self.restart
+    }
+
     pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
         let selected = dialogs && self.modal_blur;
         sources.swift(selected, "swift/ModalBlur");
@@ -294,6 +310,7 @@ pub(super) fn emit(
         && (commands.share
             || commands.show_file
             || commands.reveal
+            || commands.restart
             || commands.motion_results
             || commands.scheme
             || commands.open_url
@@ -341,6 +358,16 @@ pub(super) fn emit(
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");
     }
+    if commands.restart {
+        swift.push_str(
+            r#"func recordSession(_ sessions: inout [SessionView], _ index: Int, _ session: SessionView) {
+  if index == sessions.count { sessions.append(session) } else { sessions[index] = session }
+}
+"#,
+        );
+    }
+    sources.swift(commands.restart, "restart/Route");
+    sources.swift(commands.restart, "restart/UIKitRestart");
     sources.swift(commands.motion_results, "motion/MotionResults");
     sources.swift(commands.motion_results, "motion/AnswerMotion");
     sources.swift(commands.reveal, "swift/Reveal");
