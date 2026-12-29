@@ -326,7 +326,7 @@ function routeSplitPlace(root,host,stack,w,fold){
       routeSplitInert(node,i!==stack.length-1);
       continue;
     }/*}else{*//*}split-overlay*/
-    if(isTop&&spec)routeSplitCandidate=node;
+    if(isTop&&spec&&(fold||w>=spec[1]))routeSplitCandidate=node;
     node.dataset.routeCol=String(c);
     const colW=widths.get(i),list=colW!==undefined;
     if(list||!modal&&isTop&&spec&&hasEmpty){
