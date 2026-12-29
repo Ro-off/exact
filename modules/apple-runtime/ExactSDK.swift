@@ -342,3 +342,34 @@ extension ExactModuleContext {
 // Each selected file service supplies its concrete overload.
 private func closePickedFiles(_: some AnyObject) {}
 private func closeLaunchFile(_: some AnyObject) {}
+
+extension ExactModuleContext {
+  private static let shotKey = NSObject()
+  private typealias Shot = (String) -> (CGImage, CGImagePropertyOrientation)?
+
+  /// The view owns the shot. Its reader captures the view weakly so dismissal expires the ID.
+  @_spi(Camera) public func registerShot(
+    for call: CallContext, read: @escaping (String) -> (CGImage, CGImagePropertyOrientation)?
+  ) throws {
+    let host = try sdk(call, grant: "media.camera")
+    let key = UnsafeRawPointer(Unmanaged.passUnretained(Self.shotKey).toOpaque())
+    objc_setAssociatedObject(host, key, read, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  @_spi(Camera) public func shot(_ id: String, for call: CallContext) throws
+    -> (CGImage, CGImagePropertyOrientation)?
+  {
+    let host = try sdk(call)
+    let key = UnsafeRawPointer(Unmanaged.passUnretained(Self.shotKey).toOpaque())
+    return (objc_getAssociatedObject(host, key) as? Shot)?(id)
+  }
+
+  func permitsImage(_ path: String, for call: CallContext) throws -> Bool {
+    let host = try sdk(call)
+    return host.requests[call.requestId]?.grants.contains { grant in
+      guard grant.hasPrefix("fs.read app:") else { return false }
+      let prefix = grant.dropFirst("fs.read ".count)
+      return path.utf8.elementsEqual(prefix.utf8) || path.utf8.starts(with: (prefix + "/").utf8)
+    } == true
+  }
+}

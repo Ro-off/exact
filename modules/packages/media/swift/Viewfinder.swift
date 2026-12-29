@@ -1,5 +1,5 @@
 @preconcurrency import AVFoundation
-import ExactAppModules
+@_spi(Camera) import ExactAppModules
 import UIKit
 
 import struct ExactModules.CallContext
@@ -37,7 +37,14 @@ final class PhotoProvider: PhotoBase {
 
   func takePhoto(context call: CallContext, args: ExactMedia_TakePhotoArgs) async throws -> String {
     guard !Task.isCancelled, call.foreground, let active else { throw unavailable }
-    return try await active.capture()
+    let id = try await active.capture()
+    try context.registerShot(for: call) { [weak active] key in
+      guard let photo = active?.photo, photo.id == key, let image = photo.image.cgImage else {
+        return nil
+      }
+      return (image, photo.turn)
+    }
+    return id
   }
 }
 
@@ -88,7 +95,7 @@ private final class Finder: ExactMedia_Viewfinder {
   fileprivate var permission: Task<Void, Never>?
   private var active = false
   private var front = false
-  private var photo: (id: String, image: UIImage)?
+  fileprivate var photo: (id: String, image: UIImage, turn: CGImagePropertyOrientation)?
   private var denied = false
   private var taking = false
   override var view: ExactNativeView { picture }
@@ -216,7 +223,18 @@ private final class Finder: ExactMedia_Viewfinder {
     default: turn = mirrored ? .upMirrored : .up
     }
     let id = UUID().uuidString
-    photo = (id, UIImage(cgImage: image, scale: 1, orientation: turn))
+    let exif: CGImagePropertyOrientation
+    switch turn {
+    case .leftMirrored: exif = .leftMirrored
+    case .right: exif = .right
+    case .rightMirrored: exif = .rightMirrored
+    case .left: exif = .left
+    case .downMirrored: exif = .downMirrored
+    case .down: exif = .down
+    case .upMirrored: exif = .upMirrored
+    default: exif = .up
+    }
+    photo = (id, UIImage(cgImage: image, scale: 1, orientation: turn), exif)
     return id
   }
 }

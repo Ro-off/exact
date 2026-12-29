@@ -1,5 +1,5 @@
 import AVFoundation
-import ExactAppModules
+@_spi(Camera) import ExactAppModules
 import ExactModules
 import UIKit
 import os
@@ -134,6 +134,10 @@ final class CIContext: Sendable {
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
       userActivation: true, foreground: true)
+    let host = ExactSDKHost()
+    host.begin(call) { true }
+    host.bind(module.context, call, grants: ["media.camera"])
+    defer { host.close() }
     func preview(_ view: UIView = picture) -> AVCaptureVideoPreviewLayer? {
       view.layer.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.first
     }
@@ -214,6 +218,8 @@ final class CIContext: Sendable {
       check(preview() == nil && !live.session.isRunning, "review kept camera")
       check((try? source?.1()) == nil, "a stale recording start can still use the camera")
       check(picture.contentMode == .scaleAspectFill && picture.clipsToBounds, "still crop")
+      let shot = try module.context.shot(id, for: call)
+      check(shot?.0 === picture.image?.cgImage, "preview and detector received different shots")
       check(picture.image?.imageOrientation == expected, "orientation or mirror")
       check(picture.image?.cgImage?.width == 640 && picture.image?.cgImage?.height == 480, "frame")
       if facing == "user" {
@@ -223,6 +229,8 @@ final class CIContext: Sendable {
       }
       try finder.setProps(["active": "false"])
       check(picture.image == nil && preview() == nil, "discard")
+      let expired = try module.context.shot(id, for: call)
+      check(expired == nil, "the detector retained a discarded shot")
       try finder.setProps(["src": id])
       check(events == ["expired"], "reused token")
       events.removeAll()
