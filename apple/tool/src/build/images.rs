@@ -148,6 +148,7 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video
+            || self.canvas_capture
             || config.playback.audio
             || config.show_file
             || self.app_upload
