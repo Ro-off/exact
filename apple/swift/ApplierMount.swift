@@ -362,7 +362,10 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
-    if framing { rememberPlacement(self, id, target.layer) }
+    if framing {
+      rememberPlacement(self, id, target.layer)
+      invalidateRoundedClip(target)
+    }
     // Styling can precede placement on a new or recycled view.
     defer { if framing, let view { refreshGradient(view) } }
     if let object = view {
@@ -579,3 +582,5 @@ private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 @inline(__always) private func retireStatusBarPort(_: some UIView, _: UIView) {}
 
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
+
+@inline(__always) private func invalidateRoundedClip<T: UIView>(_: T?) {}

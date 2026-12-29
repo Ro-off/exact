@@ -158,6 +158,7 @@ final class MotionHost: NSObject {
     self.session = session
     restoreExitOrder()
     for id in touched {
+      invalidateRoundedClip(session.views[id]?.superview)
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
@@ -692,6 +693,8 @@ final class MotionHost: NSObject {
     on session: SessionView, releaseAt: CFTimeInterval? = nil
   ) {
     guard row.flags != 0, let view = session.views[id] else { return }
+    let scoped = beginRoundedClipMotion(view)
+    defer { if scoped { CATransaction.commit() } }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
@@ -961,6 +964,7 @@ final class MotionHost: NSObject {
     guard specIndex >= 0, specIndex < state.enterSpecs.count,
       !state.completedSpecs.contains(specIndex)
     else { return }
+    invalidateRoundedClip(session.views[nodeId]?.superview)
     state.completedSpecs.insert(specIndex)
     state.pendingDelayedSpecs.remove(specIndex)
 
@@ -1377,3 +1381,13 @@ extension SessionView {
 }
 
 @inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }
+
+@inline(__always) private func invalidateRoundedClip<T: UIView>(_: T?) {}
+@inline(__always) private func beginRoundedClipMotion<T: UIView>(_: T?) -> Bool { false }
+
+@MainActor func movingPress(_ session: SessionView?, _ child: UIView) -> Bool {
+  guard let session, let id = UInt32(exactly: child.tag),
+    let press = MotionHost.attached(to: session)?.pressStates[id]
+  else { return false }
+  return press.row.flags & MotionPressFlag.hasScale != 0
+}
