@@ -901,9 +901,6 @@ fn build_at(
             }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
-                if own.config.uikit.list_strip {
-                    registry += "@MainActor func listAcross(_ scroll: UIScrollView) -> Bool { (scroll as? ReportingScroll)?.reportAxis == 1 }\n";
-                }
             }
         }
         sources.swift(

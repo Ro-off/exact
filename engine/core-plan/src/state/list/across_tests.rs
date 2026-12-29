@@ -234,10 +234,7 @@ fn a_strip_names_the_width_it_cannot_measure() {
         missing.into_keys().collect::<Vec<_>>()
     };
     assert!(missing(FIXED, SQUARE).is_empty());
-    assert_eq!(
-        missing("height=96 estimated-item-width=(count > 0)", SQUARE),
-        ["list.estimate"]
-    );
+    assert!(missing("height=96 estimated-item-width=count", SQUARE).is_empty());
     let half = r#"view width="50%" height=96"#;
     assert_eq!(missing("height=96", half), ["list.row-percentage-width"]);
 }
@@ -249,8 +246,7 @@ fn a_changed_estimate_resizes_offscreen_cards_and_keeps_the_reading_card() {
         "height=(w * 1.3) gap=14 estimated-item-width=w",
         "view width=w",
     )
-    .replace("state gap = 8", "state gap = 8\n  state w = 100")
-    .replace("gap = n", "w = n");
+    .replace("state gap = 8", "state gap = 100\n  derive w = gap");
     let mut s = boot(&source);
     let id = s.target("strip").unwrap();
     settle(&mut s, id, 0.);
@@ -267,4 +263,8 @@ fn a_changed_estimate_resizes_offscreen_cards_and_keeps_the_reading_card() {
     let cards = items(&s, id);
     assert!(cards.len() < 20);
     assert!(cards.contains(&(1500, 1500. * 164., 150.)));
+    assert!(s
+        .action(exact_plan::ActionsId(0), &[Value::Number(0.)])
+        .is_err());
+    assert_eq!(items(&s, id), cards);
 }
