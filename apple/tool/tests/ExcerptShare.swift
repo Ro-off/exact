@@ -1,6 +1,12 @@
 import LinkPresentation
 import UIKit
 
+extension SessionView {
+  func placement(_ id: UInt32) -> (UIView, CGRect)? {
+    snapshot?.node(id).map { (self, $0.frame.offsetBy(dx: 8, dy: 8)) }
+  }
+}
+
 extension DialogPopoverAnchorMain {
   static func checkClipboardPicture(in host: SessionView, chart: UIView, parent: UIView) {
     let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 32))
@@ -94,6 +100,33 @@ extension DialogPopoverAnchorMain {
       let size = shown(metadata)!
       check(metadata?.title == "W" && (size.width == size.height) == square, "sheet shows \(size)")
     }
+    let label = UILabel(frame: CGRect(x: 80, y: 20, width: 100, height: 48))
+    label.text = "Today"
+    host.addSubview(label)
+    host.views[82] = label
+    defer {
+      label.removeFromSuperview()
+      host.views[82] = nil
+    }
+    host.snapshot?.childIDs[81] = [80, 82]
+    host.snapshot?.sizes[81] = (360, 96)
+    let column = request([(53, 0), (14, 81), (105, 81)])
+    guard let sheet = column.activity(in: host)?.1,
+      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
+      let image = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage
+    else { fatalError("share a column without a view") }
+    check(image.size == CGSize(width: 360, height: 96), "keep the column padding")
+    let pixels = CGContext(
+      data: nil, width: 360, height: 96, bitsPerComponent: 8, bytesPerRow: 360 * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    pixels.draw(image.cgImage!, in: CGRect(origin: .zero, size: image.size))
+    let bytes = pixels.data!.assumingMemoryBound(to: UInt8.self)
+    check(
+      (0..<96).contains { y in
+        (72..<172).contains { x in bytes[(y * 360 + x) * 4 + 3] > 0 }
+      }, "draw the label")
+    check(bytes[(48 * 360 + 320) * 4 + 3] == 255, "include the chart")
+    check(bytes[(48 * 360 + 20) * 4 + 3] == 0, "exclude the adjacent report")
     let rich = request([(53, 0), (12, 0x57), (83, 0x57), (105, 80)])
     let configuration = rich.excerpt.configuration(
       rich.initialItems()!, "Week", renderSharePicture(chart))

@@ -78,25 +78,69 @@ extension AppleShareDecoder {
   }
 }
 
+@MainActor private func shareLayer<T>(_: T, _: UInt32) -> CALayer? { nil }
+
+@MainActor private struct SharePictureSource {
+  let anchor: UIView
+  let render: () -> UIImage
+
+  init?(_ host: SessionView, _ id: UInt32, _ window: UIWindow) {
+    if let view = host.mountedPictureView(id, in: window) {
+      guard pictureReady(view) else { return nil }
+      anchor = view
+      render = { renderSharePicture(view) }
+      return
+    }
+    guard host.views[id] == nil, let scene = host.snapshot,
+      let (parent, frame) = host.placement(id), parent.window === window, !frame.isEmpty
+    else { return nil }
+    var ancestor: UIView? = parent
+    while let view = ancestor {
+      if view.isHidden || view.alpha <= 0 { return nil }
+      ancestor = view.superview
+    }
+    let layers = scene.pictureParts(id, in: parent.layer.sublayers ?? []) {
+      host.views[$0]?.layer ?? shareLayer(host, $0)
+    }.filter { !$0.isHidden && $0.opacity > 0 }
+    guard !layers.isEmpty else { return nil }
+    anchor = parent
+    render = {
+      let format = UIGraphicsImageRendererFormat.preferred()
+      format.scale = parent.traitCollection.displayScale
+      return UIGraphicsImageRenderer(bounds: frame, format: format).image { output in
+        let context = output.cgContext
+        for layer in layers {
+          context.saveGState()
+          context.translateBy(x: layer.position.x, y: layer.position.y)
+          context.concatenate(layer.affineTransform())
+          context.translateBy(
+            x: -layer.bounds.minX - layer.anchorPoint.x * layer.bounds.width,
+            y: -layer.bounds.minY - layer.anchorPoint.y * layer.bounds.height)
+          layer.render(in: context)
+          context.restoreGState()
+        }
+      }
+    }
+  }
+}
+
 extension AppleShareDecoder.Request {
   @MainActor func activity(in host: SessionView) -> (UIViewController, UIActivityViewController)? {
     guard let window = host.window, !window.isHidden, var items = initialItems() else { return nil }
     func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
     var owner = origin.flatMap(mounted)
     var source = owner.flatMap { visible($0, in: window) ? $0 : nil }
-    var views: [UIView] = []
+    var images: [SharePictureSource] = []
     for id in pictures {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      views.append(view)
+      guard let image = SharePictureSource(host, id, window) else { return nil }
+      images.append(image)
+      let view = image.anchor
       if owner == nil { owner = view }
       if source == nil, visible(view, in: window) { source = view }
     }
-    guard !items.isEmpty || !views.isEmpty else { return nil }
-    var shown: UIView?
-    if let id = preview.node {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      shown = view
-    }
+    guard !items.isEmpty || !images.isEmpty else { return nil }
+    let shown = preview.node.flatMap { SharePictureSource(host, $0, window) }
+    guard preview.node == nil || shown != nil else { return nil }
     let bar = origin.flatMap { host.sharingBarItem($0, in: window) }
     var responder: UIResponder? = source ?? owner ?? host
     while let next = responder, !(next is UIViewController) { responder = next.next }
@@ -105,10 +149,8 @@ extension AppleShareDecoder.Request {
       !presenter.isBeingDismissed, !presenter.isBeingPresented,
       presenter.presentedViewController == nil
     else { return nil }
-    for view in views {
-      items.append(renderSharePicture(view))
-    }
-    let picture = shown.map(renderSharePicture)
+    for image in images { items.append(image.render()) }
+    let picture = shown?.render()
     let sheet =
       excerpt.sheet(items, title, picture)
       ?? UIActivityViewController(

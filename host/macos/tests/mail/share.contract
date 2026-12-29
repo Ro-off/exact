@@ -17,7 +17,7 @@ component App:
     wide = true
     share(title="Wide", files=["#hero"])
   action chosen:
-    share(title="Report", files=["#hero"], preview="#chart")
+    share(title="Report", files=["#summary"], preview="#chart")
   action excerpt:
     share(title="Article", text=quote, html=`${head}<b>${quote}</b>`)
     quote = "次"
@@ -49,7 +49,11 @@ component App:
       button "Bad" testId="bad" press=ask("relative")
       button "Missing" testId="missing" press=missing("#absent")
       text `${answers} ${pending(outcome) ? "waiting" : failed(outcome) ? "failed" : outcome ?? "none"}` testId="result"
-      view id="chart" width=20 height=20 background-color="blue"
+      column id="summary" width="14rem" padding=12:
+        text "Today"
+        text "12 reviewed"
+      column id="chart" width=20 height=20:
+        view width=10 height=10 background-color="blue"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

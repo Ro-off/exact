@@ -73,7 +73,19 @@ extension ExactMacAppDelegate {
     let chosen = press("chosen").items
     let shown = chosen.first as? NSPreviewRepresentingActivityItem
     precondition(chosen.count == 1 && shown?.title == "Report")
-    precondition((shown?.item as? NSImage)?.size == NSSize(width: 80, height: 20))
+    let summary = shown!.item as! NSImage
+    let bitmap = summary.representations.first as! NSBitmapImageRep
+    let scale = window.backingScaleFactor
+    precondition(summary.size.width > 150 && summary.size.height > 24)
+    precondition(bitmap.pixelsWide == Int(summary.size.width * scale))
+    var lines = Set<Int>()
+    for y in 0..<bitmap.pixelsHigh {
+      for x in 0..<bitmap.pixelsWide where bitmap.colorAt(x: x, y: y)!.alphaComponent > 0 {
+        precondition(min(x, y, bitmap.pixelsWide - x, bitmap.pixelsHigh - y) >= Int(10 * scale))
+        lines.insert(y < bitmap.pixelsHigh / 2 ? 0 : 1)
+      }
+    }
+    precondition(lines.count == 2, "both labels must draw inside the padding")
     var preview: NSSize?
     _ = shown?.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
       let size = (image as? NSImage)?.size ?? .zero

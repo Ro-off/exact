@@ -68,3 +68,23 @@ struct AppleShareDecoder {
     )
   }
 }
+
+extension Snapshot {
+  /// A layout-only box has no native surface. Each mounted child already draws
+  /// its subtree, so stop there and keep siblings outside the box out of the picture.
+  @MainActor func pictureParts<Part: AnyObject>(
+    _ id: UInt32, in order: @autoclosure () -> [Part], mounted: (UInt32) -> Part?
+  ) -> [Part] {
+    guard node(id)?.kind == SceneKind.box.rawValue else { return [] }
+    var parts = Set<ObjectIdentifier>()
+    var pending = children(id)
+    while let child = pending.popLast() {
+      if let part = mounted(child) {
+        parts.insert(ObjectIdentifier(part))
+      } else {
+        pending.append(contentsOf: children(child))
+      }
+    }
+    return order().filter { parts.contains(ObjectIdentifier($0)) }
+  }
+}
