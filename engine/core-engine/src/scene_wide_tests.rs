@@ -223,6 +223,33 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
     assert!(work[0][0] > 0 || !cfg!(debug_assertions));
 }
 
+/// A bar edit stages a copy of the navigation tree. The copy shares every node that the
+/// edit leaves alone with the tree it was made from.
+#[test]
+fn a_bar_edit_copies_only_the_navigation_nodes_it_changes() {
+    use std::rc::Rc;
+    let copied = [40, 400].map(|rows| {
+        let plan = contract::compile(&BARS.replace("ROWS", &rows.to_string())).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        compare(&mut delta, &mut whole, "open-home");
+        let nodes = |h: &Host| {
+            let nav = h.engine.view.last.as_ref().unwrap().nav.as_ref().unwrap();
+            nav.nodes.clone()
+        };
+        let before = nodes(&delta);
+        compare(&mut delta, &mut whole, "rename-detail");
+        let after = nodes(&delta);
+        assert!(before.len() == after.len() && after.len() > rows);
+        after
+            .iter()
+            .filter(|(id, node)| !Rc::ptr_eq(node, &before[id]))
+            .count()
+    });
+    assert_eq!(copied[0], copied[1]);
+    assert!((1..8).contains(&copied[0]), "{copied:?}");
+}
+
 /// A caption's alignment also republishes the button around it. Without a router that button can
 /// be the visit, and its bar has to stay.
 #[test]

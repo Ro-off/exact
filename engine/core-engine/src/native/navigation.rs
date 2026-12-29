@@ -38,68 +38,6 @@ pub(crate) struct NavNode {
     children: Vec<u32>,
 }
 
-/// A staged projection shares unchanged groups of 64 node numbers with
-/// the published tree. Retired numbers leave gaps, so each group stores
-/// just its live nodes, in bit order.
-#[derive(Clone, Default)]
-pub(crate) struct NavNodes(BTreeMap<u32, Rc<NavGroup>>);
-
-#[derive(Clone, Default)]
-struct NavGroup {
-    present: u64,
-    rows: Vec<NavNode>,
-}
-
-impl NavGroup {
-    fn position(&self, bit: u64) -> usize {
-        (self.present & (bit - 1)).count_ones() as usize
-    }
-}
-
-impl NavNodes {
-    pub(crate) fn get(&self, &node: &u32) -> Option<&NavNode> {
-        let group = self.0.get(&(node / 64))?;
-        let bit = 1u64 << (node % 64);
-        (group.present & bit != 0).then(|| &group.rows[group.position(bit)])
-    }
-
-    fn mount(&mut self, node: u32) -> &mut NavNode {
-        let group = Rc::make_mut(self.0.entry(node / 64).or_default());
-        let bit = 1u64 << (node % 64);
-        let at = group.position(bit);
-        if group.present & bit == 0 {
-            group.present |= bit;
-            group.rows.insert(at, NavNode::default());
-        }
-        &mut group.rows[at]
-    }
-
-    fn remove(&mut self, node: u32) -> Option<NavNode> {
-        let group = self.0.get_mut(&(node / 64))?;
-        let bit = 1u64 << (node % 64);
-        if group.present & bit == 0 {
-            return None;
-        }
-        let group = Rc::make_mut(group);
-        group.present &= !bit;
-        let old = group.rows.remove(group.position(bit));
-        if group.rows.is_empty() {
-            self.0.remove(&(node / 64));
-        } else if group.rows.len() * 4 < group.rows.capacity() {
-            group.rows.shrink_to_fit();
-        }
-        Some(old)
-    }
-}
-
-impl std::ops::Index<&u32> for NavNodes {
-    type Output = NavNode;
-
-    fn index(&self, node: &u32) -> &NavNode {
-        self.get(node).expect("mounted navigation node")
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct NavRoute {
     node: u32,
@@ -122,7 +60,8 @@ pub(crate) struct NavUpdate {
 #[derive(Clone, Default)]
 pub(crate) struct Navigation {
     column_routes: Box<[u32]>,
-    pub(crate) nodes: NavNodes,
+    /// A staged copy shares each node with the published tree until an update changes it.
+    pub(crate) nodes: BTreeMap<u32, Rc<NavNode>>,
     pub(crate) routes: BTreeMap<u32, NavRoute>,
     names: NamedNodes,
     #[cfg(exact_route_flights)]
@@ -154,7 +93,7 @@ fn node_in_subtree(
     false
 }
 
-struct RouteTree<'a>(&'a NavNodes, Option<&'a str>);
+struct RouteTree<'a>(&'a BTreeMap<u32, Rc<NavNode>>, Option<&'a str>);
 impl Tree for RouteTree<'_> {
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
@@ -330,7 +269,7 @@ impl Navigation {
     pub fn apply(&mut self, node: u32, update: NavUpdate) {
         #[cfg(exact_route_flights)]
         self.shared.set(node, update.shared);
-        let held = self.nodes.mount(node);
+        let held = Rc::make_mut(self.nodes.entry(node).or_default());
         if held.props.name != update.props.name {
             remove_named_node(&mut self.names, held.props.name.take(), node);
             if let Some(name) = &update.props.name {
@@ -352,7 +291,7 @@ impl Navigation {
         #[cfg(exact_route_flights)]
         self.shared.set(node, None);
         self.routes.remove(&node);
-        let name = self.nodes.remove(node).and_then(|n| n.props.name);
+        let name = self.nodes.remove(&node).and_then(|n| n.props.name.clone());
         remove_named_node(&mut self.names, name, node);
     }
 
