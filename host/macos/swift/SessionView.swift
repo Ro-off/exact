@@ -491,6 +491,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          retryNativeSlotOffers(self)
           routeDividers.retry()
           paneChoice.retry(self)
           routeSheets.retry(self)
@@ -665,6 +666,7 @@ final class SessionView: SessionViewBase {
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
+    case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
@@ -1460,6 +1462,9 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
