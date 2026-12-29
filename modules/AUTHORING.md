@@ -724,6 +724,73 @@ emits that sample. This can include a later frame. Capture reports
 for pending samples to reach `receive` and releases the encoder's buffers.
 Let `receive` return before waiting for `finish`.
 
+### Include app audio on macOS
+
+The installed module captures video only. To include sound, rename
+`macos/Audio.swift.in` to `macos/Audio.swift`. You can use it with or
+without the HEVC encoder.
+
+In `module.contract`, put
+`enum WindowAudioScope = "application" | "process-tree"` above `module:`
+and `read windowAudioScope() -> WindowAudioScope` under it. Read
+`windowAudioScope()` before opening the picker so you can tell the person
+recording what they will share. Native code can read `WindowAudio.scope`.
+
+The Mac example returns [`"application"`](https://developer.apple.com/videos/play/wwdc2022/10155/).
+The other choice describes [process loopback on Windows](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
+Here is a page that shows the scope without starting capture.
+
+```contract
+use WindowAudioScope, windowAudioScope from "local/window-capture"
+
+component App:
+  resource scope = windowAudioScope() as shape WindowAudioScope
+  view:
+    text (match scope {
+      case Ok(value) => match value {
+        case "application" => "Audio from all windows of the selected app",
+        case "process-tree" => "Audio from the selected process and its children"
+      },
+      case Pending => "Checking audio",
+      case Failed(error) => "Audio unavailable"
+    })
+```
+
+In `macos/Provider.swift`, define
+`func receiveAudio(_ sample: WindowAudio.Sample)` at file scope.
+Read the original `sample.buffer` on the audio queue and return promptly.
+Compare `sample.captureTime` with `WindowFrame.captureTime` using `CMTime`.
+Both timestamps come from the same stream but can have different timescales.
+Resizing keeps the same clock. Audio continues while video reports `paused`.
+
+Make these edits in the same file.
+
+- Set `options.capturesAudio = true` in `WindowSize.configuration` so
+  every resize keeps audio on.
+- In `WindowSession`, add this property.
+
+```swift
+private lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
+```
+
+- Before `try await stream.startCapture()`, attach the audio output.
+
+```swift
+guard audio.attach(to: stream, filter: filter) else { return stop("audio-unavailable") }
+```
+
+- In `reason(for:)`, after reading `code`, handle a failure to start audio.
+
+```swift
+if code == .failedToStartAudioCapture { return "audio-unavailable" }
+```
+
+Watch the existing `windowCapture` stream for both outputs. They start
+and stop together. If the selected window has no app or the stream cannot
+attach or start its audio output, capture ends with `audio-unavailable`.
+It never switches to system-wide sound or the microphone. A quiet app can
+produce silence. Your app handles gaps, mixing, encoding and files.
+
 ### Move the window and hold its shape
 
 A video app docks its window in a corner, expands it to read a page and
@@ -1902,17 +1969,34 @@ must be listed. An import used only for its type brings in no provider.
   `press` and `change`, are dropped on a covered page. All events are dropped
   when the view is `disabled` or the app sets `inert` on it or around it.
 
-In an async function in `app.ts`, you can await an `async` or `present`
-operation. For example, add `import { describe as describeMeter } from "local/meter"`
-and call `await describeMeter({ label: "A" })`.
+In an async function in `app.ts`, you can await an `async` operation. For
+example, add `import { describe as describeMeter } from "local/meter"` and call
+`await describeMeter({ label: "A" })`.
+
+Call a `present` operation directly from an action in Contract, because the
+press does not carry over to `app.ts`. If the module declares
+`present choose() -> string`, write:
+
+```contract
+use choose from "local/meter"
+
+component App:
+  mutation choice as shape string
+  action pick:
+    send choice = choose()
+  view:
+    button "Choose a meter" press=pick
+```
+
+Importing `choose` in `app.ts` reports `contract-ts-press`.
 
 TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
-published values and view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` and `present` operations,
+subscriptions, published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw one of these errors. `exact module
 new` writes the import that they need:
