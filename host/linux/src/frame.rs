@@ -390,7 +390,12 @@ pub struct Picture {
 }
 
 fn tinted(rgba: u32, ink: u32) -> u32 {
-    (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255)
+    let coverage = rgba & 255;
+    let alpha = match ink & 255 {
+        255 => coverage,
+        a => (coverage * a + 127) / 255,
+    };
+    (ink & !255) | alpha
 }
 
 #[derive(Clone, Copy, Default)]
@@ -844,15 +849,13 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
-        layer: (u32, u32, Option<u32>),
+        (alpha, background, tint): (u32, u32, Option<u32>),
         sampling: Sampling,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
         let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
-        let (alpha, _, tint) = layer;
         #[cfg(feature = "smooth-pictures")]
         let (mask, clip, draw) = {
-            let background = layer.1;
             // A cover image can extend past its circular box.
             // Crop to that box, but keep sampling relative to the full picture.
             let bounds = match mask {
@@ -924,16 +927,26 @@ impl Frame {
             _ => {}
         }
         self.rows(mask, clip.within(dest), |x, y, row| {
-            let src_y = (y - dest.y) as usize * h / dest.h as usize;
+            let dy = (y - dest.y) as usize;
+            let src_y = dy * h / dest.h as usize;
             let samples = &src.pixels[src_y * w..][..w];
-            for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
+            let pixels = ((x - dest.x) as usize..).zip(row).map(|(dx, pixel)| {
                 let src_x = if w == width { dx } else { dx * w / width };
-                let rgba = samples[src_x];
-                let rgba = tint.map_or(rgba, |ink| tinted(rgba, ink));
-                #[cfg(feature = "smooth-pictures")]
-                draw(pixel, rgba, dx, (y - dest.y) as usize);
-                #[cfg(not(feature = "smooth-pictures"))]
-                blend(pixel, faded(rgba, alpha));
+                (pixel, samples[src_x], dx)
+            });
+            #[cfg(not(feature = "smooth-pictures"))]
+            let draw = |pixel: &mut u32, rgba, _, _| blend(pixel, faded(rgba, alpha));
+            if let Some(ink) = tint {
+                for (pixel, rgba, dx) in pixels {
+                    // A transparent tap can still show the circle's background.
+                    if (rgba | background) & 255 != 0 {
+                        draw(pixel, tinted(rgba, ink), dx, dy);
+                    }
+                }
+            } else {
+                for (pixel, rgba, dx) in pixels {
+                    draw(pixel, rgba, dx, dy);
+                }
             }
         });
     }
