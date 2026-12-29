@@ -1209,7 +1209,7 @@ impl Links {
                     "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
-                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => (host == AdmissionHost::UIKit && cfg!(any(exact_page_scroll, not(exact_core_product)))) || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => {
