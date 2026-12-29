@@ -290,6 +290,7 @@ The limits, events and grants of timers and sockets are those above, with these 
 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
+- If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
 In the browser, `app.ts` cannot import npm packages or send HTTP requests unless `app.json` has `"modules": ["app-sources"]`. That line gives the module the [privileges of the page](../../@main/web/DATA.md#trusted-browser-sources), with the browser's `fetch`. Its functions that `dataActor` does not name then share one other instance until the page reloads.

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webPublisher } from './support/browser.mjs';
+import { withPublicationHost } from './route-loading/publication-host.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'exact-client-'));
@@ -229,6 +230,50 @@ for (const trusted of [false, true]) for (const development of [false, true]) {
   }, 30000);
 }
 
+const GUARDED = `routes nav:
+  notes "/" Notes:
+    when signedIn else redirect login
+  login "/login" Login
+
+component App:
+  state me = "ada" persist
+  derive signedIn = me != ""
+  mutation saved as shape string
+  action connect:
+    send saved = add("connect")
+  action leave:
+    me = ""
+    nav = reset(nav, path("login"))
+  view:
+    main:
+      button "Connect" press=connect
+      button "Leave" press=leave
+      outlet
+
+component Notes:
+  view:
+    text "Notes"
+
+component Login:
+  view:
+    text "Sign in"
+`;
+
+test('each tab has its own client, and a sign-out ends both', async () => {
+  site = published(app('tabs', { dataActor: { scope: 'session-reset', sources: ['add'] } }, { 'app.contract': GUARDED }));
+  await open(async ({ page, press }) => {
+    const other = await page.context().newPage();
+    await other.goto(server.url.href);
+    await press('Connect');
+    await other.getByRole('button', { name: 'Connect' }).click();
+    await until('a connection for each tab', () => live() === 2);
+    await press('Leave');
+    await other.getByText('Sign in').waitFor();
+    await until('no connection', () => live() === 0);
+    expect(sockets.map(socket => socket.data.code)).toEqual([1000, 1000]);
+  });
+}, 15000);
+
 test('an origin without a grant fails inside the client', async () => {
   site = published(app('refused'));
   await open(async ({ press, shows }) => {
@@ -256,6 +301,23 @@ test('a page that the browser kept has one live connection after the return', as
     expect(sockets.length).toBe(2);
     expect(await items()).toStartWith('milk');
   }, caching).finally(() => caching.close());
+}, 15000);
+
+test('a page that lists its connections admits the granted sockets', async () => {
+  const origin = 'https://api.example.com', grant = `net.websocket ws://127.0.0.1:${server.port}`;
+  const text = source(server.port).replace(`"${grant}"`, () => `\`${grant}\nnet.websocket wss://*.example.com\nnet.websocket wss:\``);
+  site = join(app('policy', { host: { web: { csp: { 'connect-src': [origin] } } } }, { 'app.ts': text }), 'site');
+  const built = build(join(root, 'policy'), '--json');
+  expect(built.ok, built.text).toBe(true);
+  writeFileSync(site + '.json', built.text);
+  await withPublicationHost(site, async url => {
+    await open(async ({ page, press }) => {
+      const answer = await page.goto(url);
+      expect(answer.headers()['content-security-policy']).toContain(`connect-src 'self' ${origin} ws://127.0.0.1:${server.port} wss://*.example.com wss:`);
+      await press('Connect');
+      await until('a connection under the policy', () => sockets[0]?.data.heard.length === 1);
+    });
+  });
 }, 15000);
 
 test('the build refuses what a client on the web cannot do', () => {
