@@ -185,6 +185,8 @@ pub struct Applied {
     pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
     pub pickers: Vec<u32>,
     pub still: bool,
+    /// The tickets of the motions that actions await, each with its element.
+    pub awaited: Vec<(u32, u32)>,
 }
 
 /// The node table built from every delta applied in order.
@@ -348,6 +350,7 @@ impl Mirror {
                 captures: Vec::new(),
                 pickers: Vec::new(),
                 still: false,
+                awaited: Vec::new(),
             };
         }
         let whole = frame_kind == 1;
@@ -988,6 +991,12 @@ impl Mirror {
         if still {
             r.u32();
         }
+        let mut awaited = Vec::new();
+        if bytes[r.at..].starts_with(b"AMXE") {
+            r.u32();
+            awaited.extend((0..r.u32()).map(|_| (r.u32(), r.u32())));
+            assert!(!awaited.is_empty());
+        }
         self.reveals.clear();
         self.formats.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
@@ -1057,6 +1066,7 @@ impl Mirror {
             captures,
             pickers,
             still,
+            awaited,
         }
     }
 

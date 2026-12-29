@@ -274,6 +274,23 @@ class GestureController(
         return if (direct && sample != null) sample else scene.transforms.visual(nodeId, sample)
     }
 
+    /** The motions of a box that end by themselves, whether its own styles or a gesture's play them. */
+    internal fun motionTracks(id: Int): List<String> {
+        val h = handle
+        if (!MOTION_RESULTS || h == 0L) return emptyList()
+        val now = nowSeconds()
+        val slot = styles[id]
+        val starting = when {
+            slot?.pending != true -> null
+            // Without system animations they end as they start.
+            reducedMotion() -> ""
+            else -> slot.style.keyframes.orEmpty()
+        }
+        val own = if (slot == null) emptyList() else playerTracks(h, styleKey(id), now, starting)
+        val source = if (registrations[id]?.kind == 0) id else photos[id] ?: sheets[id] ?: return own
+        return own + playerTracks(h, source.toLong(), now, null).map { "gesture $it" }
+    }
+
     internal fun fadesFrom(id: Int): Float = styles[id]?.from ?: Float.NaN
 
     private fun dynamicTransform(nodeId: Int, direct: Boolean): TransformState? {

@@ -304,11 +304,14 @@ class ExactCanvasView(
         if (!ripple.dropDeadTarget(scene, renderRootOverride)) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
-    internal fun commitGesture(id: Int, kind: Int, payload: String) {
+    internal fun commitGesture(id: Int, kind: Int, payload: String) = commitGesture(id, kind, payload, scene.revision)
+
+    /** Commit what happened while the canvas showed [revision]. */
+    internal fun commitGesture(id: Int, kind: Int, payload: String, revision: Long) {
         // A long press can remove its recognizer before the matching Up.
         if (kind == LONG_PRESS && downTargetId != 0) cancelActivePress()
         val node = scene.nodes[id]
-        if (node != null) onGestureCommit(scene.revision, id, node.generation, kind, payload)
+        if (node != null) onGestureCommit(revision, id, node.generation, kind, payload)
         else if (kind == 17) rejectReorderHold()
     }
 

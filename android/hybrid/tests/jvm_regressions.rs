@@ -332,6 +332,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PinchTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/InterruptedScrollTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/RevealResultsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MotionResultsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
@@ -888,6 +889,7 @@ object PlainStubParityTest {
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
+        "MotionResultsStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",

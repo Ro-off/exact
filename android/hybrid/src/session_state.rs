@@ -113,6 +113,9 @@ pub struct Session {
     /// The scene to encode shows its changes without a transition.
     #[cfg(exact_motion_transaction)]
     still: bool,
+    /// The motions that actions await in the scene to encode: a ticket and an element.
+    #[cfg(exact_motion_results)]
+    awaited: Vec<(u32, u32)>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]

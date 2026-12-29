@@ -354,6 +354,11 @@ open class ExactActivity : SourcePictureActivity() {
             scene.exits.view = canvasView
             scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
         }
+        if (MOTION_RESULTS) {
+            scene.motionResults = MotionResults(scene, canvasView) {
+                if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null
+            }
+        }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {
@@ -1166,6 +1171,7 @@ open class ExactActivity : SourcePictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (MOTION_RESULTS) scene.motionResults?.settle()
                             if (CANVAS_CAPTURE) finishCaptures(true)
                             if (WINDOW_REQUESTS) applyCapture(capture)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {

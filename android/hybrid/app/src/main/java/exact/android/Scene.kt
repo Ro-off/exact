@@ -1097,6 +1097,7 @@ class SceneState : CanvasOwner() {
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         if (MOTION_TRANSACTION) readStill(buf)
+        if (MOTION_RESULTS) readAwaited(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {

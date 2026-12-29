@@ -103,6 +103,7 @@ impl Session {
             exact_motion_transaction,
             exact_video_picture,
             exact_app_scheme,
+            exact_motion_results,
             not(exact_core_product)
         )) {
             return;
@@ -159,6 +160,9 @@ impl Session {
                 }
                 #[cfg(all(exact_field_commands, exact_markdown_field))]
                 Format(..) => self.host_commands.push(command),
+                // The scene of an acknowledged revision has already carried its tickets.
+                #[cfg(exact_motion_results)]
+                AwaitMotion(ticket, node) if shown.is_none() => self.awaited.push((ticket, node)),
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}
@@ -204,6 +208,10 @@ impl Session {
             exact_video_picture
         ))]
         if !self.host_commands.is_empty() {
+            return true;
+        }
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
             return true;
         }
         let refresh = self.pending_theme_refresh || self.need_whole_delta;
@@ -531,6 +539,8 @@ impl Session {
             self.still |= !other;
             other
         });
+        #[cfg(exact_motion_results)]
+        self.awaited.extend(self.engine.scene_motions(ack));
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {

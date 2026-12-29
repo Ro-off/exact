@@ -1280,6 +1280,15 @@ impl Session {
         if std::mem::take(&mut self.still) {
             buf.extend(crate::STILL_TAIL_MAGIC.to_le_bytes());
         }
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
+            push_u32(&mut buf, crate::AWAITED_TAIL_MAGIC);
+            push_u32(&mut buf, self.awaited.len() as u32);
+            for (ticket, node) in self.awaited.drain(..) {
+                push_u32(&mut buf, ticket);
+                push_u32(&mut buf, node);
+            }
+        }
         #[cfg(any(exact_list_reveals, exact_field_commands))]
         commands::encode(&mut buf, &mut self.host_commands);
         #[cfg(all(exact_native, exact_android_placement))]

@@ -210,6 +210,7 @@ public final class GestureHandoffTest {
         PinchTest.run();
         InterruptedScrollTest.run();
         RevealResultsTest.run();
+        MotionResultsTest.run();
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();

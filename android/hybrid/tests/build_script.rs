@@ -1256,6 +1256,11 @@ echo "$f"
             "has_reveal_results",
             "lists/RevealResults.kt",
         ),
+        (
+            "MotionResultsStub.kt",
+            "has_motion_results",
+            "motion/MotionResults.kt",
+        ),
         ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
         (
             "SourcePicturesStub.kt",
