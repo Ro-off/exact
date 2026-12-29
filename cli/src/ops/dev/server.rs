@@ -190,7 +190,8 @@ impl DevServer {
         };
         let same = if passed {
             let shown = active.retained.last();
-            active.error_html.is_none()
+            !force
+                && active.error_html.is_none()
                 && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
         } else {
             let _ = fs::remove_dir_all(&out);
@@ -199,17 +200,17 @@ impl DevServer {
                 warnings.clear();
             }
             next.error_html = Some(render_error_page(&summary));
-            next.error_html == active.error_html
+            !force && next.error_html == active.error_html
         };
-        let repeated = same && !force && warnings == self.warnings;
+        let repeated = same && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
-            let unshown = (same && !force).then(|| out.clone());
+            let unshown = same.then(|| out.clone());
             let old = std::mem::replace(&mut self.unshown, unshown);
             let _ = old.map(fs::remove_dir_all);
         }
-        if same && !force {
+        if same {
             revision.clone_from(&active.revision);
         } else {
             if passed {
@@ -265,7 +266,8 @@ fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, Stri
 /// Whether two folders hold the same files with the same bytes.
 fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     if !a.is_dir() || !b.is_dir() {
-        return Ok(fs::read(a)? == fs::read(b)?);
+        // Unchanged assets are hard links to the previous build.
+        return Ok(same_file::is_same_file(a, b)? || fs::read(a)? == fs::read(b)?);
     }
     let names = |dir| -> io::Result<BTreeSet<_>> {
         let entries = fs::read_dir(dir)?;
