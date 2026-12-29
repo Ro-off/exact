@@ -55,9 +55,10 @@ widths and the item under the finger.
 
 Only a standalone UIKit product that uses a strip links the gap field in its
 index. A computed width estimate subscribes to the cells it reads. When the
-estimate changes, one pass over the index replaces displayed widths and
-preserves hidden items. The window restores the reading key and measures the
-mounted cards. A refused turn restores the previous estimate and widths.
+estimate changes, one pass updates unmeasured and invalidated widths.
+Measured cards keep their widths and hidden cards stay hidden. The window
+restores the reading key and measures the mounted cards. A refused turn
+restores the previous estimate and widths.
 
 ## H5. The web
 
@@ -79,7 +80,8 @@ those out of view:
 
 The web, the test runner and standalone UIKit apps window a horizontal list.
 UIKit uses the axis of the published scroll extent for placement, including
-the leading and trailing insets. A horizontal snap port with aligned cards
+the leading and trailing insets. Only list placement restores that axis after
+an edit. A status bar tap leaves a strip alone. An `x` snap port with aligned cards
 describes even unmounted targets as runs of equal strides. The stride includes
 the gap, which the snap area excludes.
 

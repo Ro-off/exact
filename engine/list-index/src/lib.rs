@@ -462,7 +462,7 @@ impl SizeIndex {
         self.estimate
     }
 
-    /// A changed estimate replaces every displayed width. A gap alone keeps measurements.
+    /// A new estimate applies only to unmeasured or invalidated rows.
     pub fn set_spacing(&mut self, gap: f64, estimate: f64) -> Result<(), IndexError> {
         let gap = valid_height(gap)?;
         let estimate = valid_height(estimate)?;
@@ -472,10 +472,11 @@ impl SizeIndex {
         }
         let mut tree = self.tree.clone();
         let first = tree.base + tree.head;
+        let current = tree.pack_epoch(self.epoch);
         tree.zeros = 0;
         for (i, size) in tree.sums[first..first + tree.len].iter_mut().enumerate() {
             if !self.members.get(i).unwrap().hidden() {
-                *size = if reset {
+                *size = if reset && tree.measured[first + i] != current {
                     tree.measured[first + i] = 0;
                     estimate + gap
                 } else {
@@ -501,10 +502,10 @@ impl SizeIndex {
     }
 
     /// Restore a collapsed row so it can enter the window for measurement.
-    pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
+    pub fn restore_estimate(&mut self, key: &str, estimate: f64) -> Result<(), IndexError> {
         if let Some(i) = self.position(key) {
             self.note_row(i, self.tree.leaf(i));
-            self.tree.set(i, self.spaced(self.estimate))?;
+            self.tree.set(i, self.spaced(valid_height(estimate)?))?;
             self.tree.set_epoch(i, 0);
             self.members.set_hidden(i, false);
         }

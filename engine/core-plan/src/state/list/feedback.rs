@@ -1082,8 +1082,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // Measure movement between row windows. The host can be farther
         // along than the last full window while resting in a trailing inset.
         let origin = next.quiet_origin.take().unwrap_or(old.offset);
-        let resized =
-            !report && (old.remeasure || PLACES && self.rows_resized(old, &geometry.borrow()));
+        let resized = !report
+            && (old.remeasure
+                || PLACES && {
+                    let index = geometry.borrow();
+                    old.options.across()
+                        && (index.estimated_size() != old.options.estimate || index.gap() != gap)
+                        || self.rows_resized(old, &index)
+                });
         let step = if !report && offset == old.offset + before.0 {
             0.
         } else {

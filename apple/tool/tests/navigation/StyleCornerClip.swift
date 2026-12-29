@@ -6,6 +6,7 @@ typealias SceneScrollBase = SnapScroll
 func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
 func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
 struct ExactSceneScrollExtent {
+  var report_axis: UInt32 = 0
   var height: Float = 0
   var scroll_events: UInt32 = 0
 }
@@ -149,7 +150,8 @@ final class Snapshot {
     switch table {
     case .paintorder: return id == 12 ? ExactScenePaintOrder(node: 12, rank: 1) as? T : nil
     case .snapport: return port as? T
-    case .scrollextent: return ExactSceneScrollExtent(scroll_events: id == 1 ? 2 : 0) as? T
+    case .scrollextent:
+      return ExactSceneScrollExtent(report_axis: port.axes, scroll_events: id == 1 ? 2 : 0) as? T
     case .scrollplacement: return placement as? T
     case .scrollpolicy: return policy as? T
     case .cliprect: return clips[id] as? T
@@ -271,6 +273,33 @@ struct StyleCornerClipMain {
   }
 
   static func virtualSnap() {
+    for (width, gap, prepended) in [(146, 8, 0), (96, 8, 3), (96, 16, 0)] {
+      let host = SessionView()
+      let scene = host.snapshot!
+      let scroll = CoastingList(frame: CGRect(x: 0, y: 0, width: 390, height: 96))
+      scroll.tag = 1
+      scroll.contentSize = CGSize(width: 208000, height: 96)
+      host.views[1] = scroll
+      scene.nodes[1] = .init(node: 1, flags: SceneFlag.scrolls, frame: scroll.frame)
+      if prepended == 0 { scene.placement = .init(total: 0) }
+      let start = CGFloat(31 * 104)
+      scroll.contentOffset.x = start
+      scene.snapAreas.apply(
+        Revision(
+          snapports: [scene.port], utf8: prepended == 0 ? "1 0 0 -8 2000 104" : "",
+          snapareas: [.init(node: 2, x: Float(start), width: 96)]))
+      let stride = width + gap
+      let position = CGFloat((31 + prepended) * stride)
+      let delta = Revision(
+        header: .init(whole: 0), snapports: [scene.port],
+        utf8: prepended == 0 ? "1 0 0 -\(gap) 2000 \(stride)" : "",
+        snapareas: [.init(node: 2, x: Float(position), width: Float(width))])
+      let rests = SnapRests(host, scene, delta)
+      scene.snapAreas.apply(delta)
+      scene.placement = .init(total: Float(position - start))
+      rests.restore(host, scene)
+      check(scroll.contentOffset.x == start, "snap moved card 31 before list placement")
+    }
     var strip = SnapAreas()
     let horizontal = ExactSceneSnapPort(axes: 1)
     strip.apply(Revision(snapports: [horizontal], utf8: "1 1 0 -8 2000 104"))

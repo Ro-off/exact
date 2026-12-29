@@ -590,6 +590,8 @@ shorten()
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: 812, y: 7), "strip did not open at the right edge")
   scroll.contentOffset.x = 300
+  check(revealListStartHook(view, scroll), "status tap refused")
+  check(!listGestureHook(view, 7, snapshot.mounted!.generation), "status tap began a strip gesture")
   snapshot.wrappers[10] = .init(x: 290, width: 96)
   let edit = ExactSceneScrollPlacement(sequence: 2, kind: 1, input_epoch: 0, run: 1)
   captureListPlacementsHook(view, Revision(scroll_placements: [edit]))

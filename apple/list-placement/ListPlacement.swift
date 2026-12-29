@@ -280,6 +280,7 @@ extension SessionView {
   /// A status bar tap names a destination even if it interrupts deceleration.
   /// Refuse it when translated rows already show the start.
   func revealListStart(_ scroll: UIScrollView) -> Bool {
+    if listAcross(scroll) { return true }
     let id = UInt32(clamping: scroll.tag)
     guard let snapshot else { return true }
     let host = ListPlacementHost.existing(on: snapshot)

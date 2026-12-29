@@ -122,6 +122,8 @@ pub fn check_ios_product(
     }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
+    }
+    if canvas || is_origin || has_world && exact_core_plan::lists::uses_strip(plan) {
         check(classify::unlinked_list_placement(plan));
     }
     if canvas {

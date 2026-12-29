@@ -6,11 +6,13 @@ pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
     Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
 }
 
+pub const STRIP_REMEDY: &str = "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item.";
+
 /// An initial end position requires a host that answers placement requests
 /// (LLP 1172.002.001). Following later appends is independent.
 pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
     if exact_core_plan::lists::uses_strip(plan) {
-        return Some(("list.window-axis", "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item."));
+        return Some(("list.window-axis", STRIP_REMEDY));
     }
     exact_core_plan::lists::starts_at_end(plan).then_some((
         "list.window-policy",
