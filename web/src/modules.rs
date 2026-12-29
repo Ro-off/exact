@@ -9,7 +9,7 @@ use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
-use exact_js_ts_build::RustBuild;
+use exact_js_ts_build::{Factory, RustBuild};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
@@ -454,7 +454,13 @@ impl Modules {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
                     let tools = crate::app_data::types::required(app)?;
-                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
+                    let entry = exact_js_ts_build::factory_esm(
+                        &tools,
+                        Factory::Login,
+                        entry_rel,
+                        files,
+                        None,
+                    )?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                 }
                 loaders.insert("app".to_owned(), format!("exact-app-modules/{entry_rel}"));
@@ -482,6 +488,11 @@ impl Modules {
                 let mut rust = package.map(|package| {
                     |names: &[String]| rust_module::build(app, package, plan, names, observe)
                 });
+                let factory = if account {
+                    Some(Factory::Login)
+                } else {
+                    (!manifest["dataActor"].is_null()).then_some(Factory::Client)
+                };
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -491,7 +502,7 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
-                    account,
+                    factory,
                     rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
                     observe,
@@ -1161,6 +1172,8 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         ] {
             picker = select_template(&picker, name, on);
         }
+        let client = plan.facts.app_module.client.is_some();
+        let picker = select_template(&picker, "client", client);
         let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
         let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
