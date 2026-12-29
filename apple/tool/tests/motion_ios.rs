@@ -143,6 +143,18 @@ component App
         assert_eq!(actual.as_deref(), Some(key));
         assert!(hint.unwrap().contains("iOS"));
     }
+    let guidance = exact_apple_tool::admit::format_refusal_guidance;
+    let hint = guidance("value.style.animation_timeline").1.unwrap();
+    assert!(hint.contains("view-timeline-inset"), "{hint}");
+    for key in [
+        "style.view_timeline_name",
+        "style.view_timeline_axis",
+        "style.view_timeline_inset",
+    ] {
+        let (actual, hint) = guidance(key);
+        assert_eq!(actual.as_deref(), Some(key));
+        assert!(hint.unwrap().contains("scroll"));
+    }
 }
 
 #[test]

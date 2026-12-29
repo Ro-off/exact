@@ -391,7 +391,7 @@ fn omit_call(host: &str) -> String {
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset" =>
-            "Remove the view timeline and its animation. Use a scroll handler to update the style or set a static style.",
+            exact_apple_tool::admit::VIEW_TIMELINE_HINT,
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
