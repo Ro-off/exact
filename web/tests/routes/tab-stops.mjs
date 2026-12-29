@@ -324,8 +324,17 @@ const recovery = {
     await stop(p,'radiogroup','red');
     await key(p,'Tab','red',8);
     await focus(p,'after');
-    await p.evaluate(`${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
-      ${node('one')}.ariaSelected='false';${node('two')}.ariaSelected='true'`);
+    await p.evaluate(`(()=>{
+      const rects=Element.prototype.getClientRects;
+      self.measured=new Set();
+      Element.prototype.getClientRects=function(){
+        if(this.matches('[role=radio],[role=tab]'))measured.add(this.dataset.testid);
+        return rects.call(this);
+      };
+      ${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
+      ${node('one')}.ariaSelected='false';${node('two')}.ariaSelected='true';
+    })()`);
+    assert.deepEqual(await p.evaluate('[...measured].sort()'),['blue','two']);
     await stop(p,'radiogroup','blue');
     await stop(p,'tablist','two');
     await walk(p,'Bold','two','blue','after');
