@@ -53,6 +53,7 @@ mod heif;
 mod height;
 mod hint;
 mod inline;
+mod keydown;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -544,7 +545,8 @@ impl WindowState {
                         disabled: false,
                         ..
                     })
-                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field))
+                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field)
+                    || c.kind == Kind::Box && c.meta.tab_index == Some(0))
             {
                 order.push((u64::from(target.node), native.widget.clone()));
             }
@@ -677,7 +679,7 @@ impl WindowState {
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
-            motion.commit();
+            motion.commit(frame.receipt.revision);
         }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
@@ -998,6 +1000,7 @@ async fn session(
     let (send, mut frames) = unbounded();
     let system = appearance::current(&window);
     let observer = std::cell::OnceCell::new();
+    let mut keyboard = None;
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = options.drain_on_close || options.settings.is_some();
@@ -1055,7 +1058,10 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| install(&window)),
+        motion: options.motion.map(|install| {
+            let ends = options.motion_ends.then(|| input.clone());
+            install(&window, ends)
+        }),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1226,6 +1232,15 @@ async fn session(
             }
             event => event,
         };
+        let event = match event {
+            Either::Right((Some(Ok(Frame { motions, .. })), _)) if !motions.is_empty() => {
+                if let Some(motion) = &state.motion {
+                    motion.follow(motions);
+                }
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {
@@ -1257,7 +1272,7 @@ async fn session(
             event => event,
         };
         // The worker needs its viewport before it can accept preference changes.
-        if let Either::Right((Some(Ok(frame)), _)) = &event {
+        let keys = if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
             if let Some(receiver) = reminders.take() {
                 listener = Some(receiver.listen(&window, state.input.clone()));
@@ -1272,7 +1287,14 @@ async fn session(
                 screen.fill(full);
                 continue;
             }
-        }
+            let listen = keyboard.is_some() || frame.watch_keys == Some(true);
+            // A drawing observes the field directly in projected.watch.
+            #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+            let listen = listen && options.canvas_exit.is_none();
+            listen.then(|| (keydown::Mount::read(frame), &screen.escape))
+        } else {
+            None
+        };
         match event {
             Either::Left((reason, _)) => break reason.unwrap_or(Ok(())),
             #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -1285,7 +1307,9 @@ async fn session(
             #[cfg(feature = "signed-live")]
             Either::Right((Some(Ok(frame)), _)) if display.is_some() => {
                 if let Some(display) = &display {
-                    display.present(frame, &mut state);
+                    if !display.present(frame, &mut state) {
+                        continue;
+                    }
                 }
             }
             #[cfg(feature = "commands")]
@@ -1306,7 +1330,11 @@ async fn session(
             }
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
+        if let Some((keys, escape)) = keys {
+            keys.apply(&state, &mut keyboard, escape);
+        }
     };
+    drop(keyboard);
     // The app no longer answers its icon or a later launch.
     #[cfg(feature = "tray")]
     drop(state.tray.take());

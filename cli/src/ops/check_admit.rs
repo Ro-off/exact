@@ -407,7 +407,6 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
-        "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
@@ -802,20 +801,6 @@ pub(super) fn host_finding(
         }
     }
     diag
-}
-
-/// The warning about a translated app whose session never hears the person's languages. `app` names
-/// the kind of app. A language picker still works there.
-pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
-    let plan = ctx.plan;
-    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
-        return None;
-    }
-    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
-    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
-    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
-    warning.range = tables.into_iter().next();
-    Some(warning)
 }
 
 pub(super) fn refusal_ranges(

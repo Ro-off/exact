@@ -24,6 +24,9 @@ mod ios_development;
 mod ios_filters;
 #[path = "table/lengths.rs"]
 mod lengths;
+#[cfg(target_os = "macos")]
+#[path = "table/mac_push.rs"]
+mod mac_push;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "table/macos_build.rs"]
@@ -937,7 +940,7 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
         ("ios", None),
         ("macos", None),
         ("android", Some("call the action directly")),
-        ("linux", Some("call the action directly")),
+        ("linux", None),
         ("windows", Some("do what `next` does in this action")),
     ] {
         let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
