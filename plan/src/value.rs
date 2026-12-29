@@ -300,6 +300,10 @@ impl Value {
                     return false;
                 }
                 let elem_row = plan.type_(e);
+                if items.is_empty() {
+                    return true;
+                }
+                const MAX_FIELDS: usize = 128;
                 match elem_row.kind {
                     TypeKind::Number => items
                         .iter()
@@ -308,32 +312,32 @@ impl Value {
                     TypeKind::String if elem_row.fields.is_empty() => {
                         items.iter().all(Value::is_str)
                     }
-                    TypeKind::Record if elem_row.fields.len <= 16 => {
+                    TypeKind::Record if elem_row.fields.len as usize <= MAX_FIELDS => {
+                        // One byte per field keeps the table on the stack. Only the
+                        // cases that need a type look it up in the original fields.
                         #[derive(Clone, Copy)]
                         enum Spec {
                             Num,
                             Bool,
                             Str,
-                            EnumStr(FieldsRange),
+                            EnumStr,
                             OptStr,
                             OptNum,
                             OptBool,
-                            StrList(TypesId),
-                            Other(TypesId),
+                            StrList,
+                            Other,
                         }
                         let start = elem_row.fields.start as usize;
                         let count = elem_row.fields.len as usize;
-                        let mut specs = [Spec::Bool; 16];
-                        for (dst, f) in specs[..count]
-                            .iter_mut()
-                            .zip(&plan.fields[start..start + count])
-                        {
+                        let fields = &plan.fields[start..start + count];
+                        let mut specs = [Spec::Bool; MAX_FIELDS];
+                        for (dst, f) in specs[..count].iter_mut().zip(fields) {
                             let fr = plan.type_(f.ty);
                             *dst = match fr.kind {
                                 TypeKind::Number => Spec::Num,
                                 TypeKind::Bool => Spec::Bool,
                                 TypeKind::String if fr.fields.is_empty() => Spec::Str,
-                                TypeKind::String => Spec::EnumStr(fr.fields),
+                                TypeKind::String => Spec::EnumStr,
                                 TypeKind::Option => match fr.elem.map(|oe| plan.type_(oe)) {
                                     Some(o)
                                         if o.kind == TypeKind::String && o.fields.is_empty() =>
@@ -342,7 +346,7 @@ impl Value {
                                     }
                                     Some(o) if o.kind == TypeKind::Number => Spec::OptNum,
                                     Some(o) if o.kind == TypeKind::Bool => Spec::OptBool,
-                                    _ => Spec::Other(f.ty),
+                                    _ => Spec::Other,
                                 },
                                 TypeKind::List
                                     if fr.elem.is_some_and(|le| {
@@ -350,9 +354,9 @@ impl Value {
                                         l.kind == TypeKind::String && l.fields.is_empty()
                                     }) =>
                                 {
-                                    Spec::StrList(f.ty)
+                                    Spec::StrList
                                 }
-                                _ => Spec::Other(f.ty),
+                                _ => Spec::Other,
                             };
                         }
                         let specs = &specs[..count];
@@ -360,13 +364,14 @@ impl Value {
                             let Value::Record(values) = item else {
                                 return false;
                             };
+                            let mut pairs = specs.iter().zip(fields).zip(values.iter());
                             values.len() == count
-                                && specs.iter().zip(values.iter()).all(|(&s, v)| match (s, v) {
+                                && pairs.all(|((&s, f), v)| match (s, v) {
                                     (Spec::Num, Value::Number(n)) => !finite || n.is_finite(),
                                     (Spec::Bool, Value::Bool(_)) => true,
                                     (Spec::Str, Value::HeapStr(_) | Value::InlineStr(_)) => true,
-                                    (Spec::EnumStr(r), Value::HeapStr(_) | Value::InlineStr(_)) => {
-                                        v.conforms_string(plan, r)
+                                    (Spec::EnumStr, Value::HeapStr(_) | Value::InlineStr(_)) => {
+                                        v.conforms_string(plan, plan.type_(f.ty).fields)
                                     }
                                     (
                                         Spec::OptStr | Spec::OptNum | Spec::OptBool,
@@ -379,11 +384,11 @@ impl Value {
                                     (Spec::OptBool, Value::Option(Some(x))) => {
                                         matches!(&**x, Value::Bool(_))
                                     }
-                                    (Spec::StrList(lty), Value::List(xs)) => {
-                                        plan.list_length_violation(lty, xs.len()).is_none()
+                                    (Spec::StrList, Value::List(xs)) => {
+                                        plan.list_length_violation(f.ty, xs.len()).is_none()
                                             && xs.iter().all(Value::is_str)
                                     }
-                                    (Spec::Other(fty), _) => v.conforms_finite(plan, fty, finite),
+                                    (Spec::Other, _) => v.conforms_finite(plan, f.ty, finite),
                                     _ => false,
                                 })
                         })
