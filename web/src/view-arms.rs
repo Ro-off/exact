@@ -121,11 +121,20 @@ pub(super) fn emit(
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
+    // A condition binds no row. Keep short branches in the caller unless the
+    // loader can move views to route modules. Split panes use one document.
+    let inline = kind == RegionKind::When
+        && joined
+        && !scope.root_text
+        && !census.development
+        && *plan.facts.inline_arms.get_or_init(|| {
+            crate::routes::split::selected(plan) || !crate::regions::data_blockers(plan).is_empty()
+        });
     let mut render = |expr: &Option<String>, arm: &Scope, args: &str| {
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
-        if compact && expr == "[]" {
+        if (compact && expr == "[]") || (inline && expr.len() <= 128) {
             return expr.clone();
         }
         let names = environment(plan, arm);
