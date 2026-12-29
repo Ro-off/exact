@@ -25,7 +25,7 @@ fn embedded_host_includes_the_accessibility_tables_its_links_read() {
     assert!(!out.exists());
     fs::write(
         app.path().join("app.json"),
-        r#"{"host":{"macos":{"workerEngine":false}}}"#,
+        r#"{"app":{"id":"dev.example.host","name":"Host"},"host":{"macos":{"workerEngine":false}}}"#,
     )
     .unwrap();
     let swift = embedded_swift(app.path(), &plan, &out).unwrap();
