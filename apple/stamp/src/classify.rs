@@ -374,7 +374,7 @@ pub(crate) fn classify_and_compile(
         template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
     );
     let development = flavor == Flavor::Development;
-    let plist = options_from_manifest(
+    let mut plist = options_from_manifest(
         &manifest,
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
@@ -420,9 +420,15 @@ pub(crate) fn classify_and_compile(
     {
         entitlements.enable_apple_sign_in();
     }
-    if packages
-        .values()
-        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
+    let remote_notification = local::ios_remote_notification(&manifest.json, &plan)
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
+    if remote_notification {
+        plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
+    }
+    if remote_notification
+        || packages
+            .values()
+            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
     {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
@@ -483,6 +489,9 @@ pub(crate) fn classify_and_compile(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if local::push_messages(&plan) {
+            standalone("push_unsupported", "support for `pushmessage`");
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
