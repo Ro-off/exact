@@ -1236,6 +1236,59 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
 }
 
 #[test]
+fn apple_collections_refuse_screen_turns_by_name() {
+    let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for (manifest, partition, resource) in [
+        (plain.as_slice(), "", ""),
+        (
+            account.as_slice(),
+            "  partition account keep-sealed\n",
+            "  resource account = exactAccount() as shape Account\n",
+        ),
+    ] {
+        for (field, ty) in [
+            ("width", "number"),
+            ("orientationType", "string"),
+            ("orientationAngle", "number"),
+        ] {
+            let source = format!(
+                r#"type Note = {{ id: string, title: string }}
+type Account = {{ state: string, subject: string, error: string }}
+type Screen = {{ {field}: {ty} }}
+collection notes: Note key id origin:
+  order (title)
+{partition}component App:
+{resource}  resource screen = exactViewport() as shape Screen
+  view:
+    column:
+      text `${{screen.{field}}}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+            );
+            for host in ["ios", "macos"] {
+                let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
+                let out = run(&format!("exact check {host}"), files).0;
+                if field == "width" {
+                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                } else {
+                    assert!(
+                        out.exit_code != 0
+                            && out.findings.iter().any(|f| f.message.contains(field)
+                                && f.message.contains("width > height")),
+                        "{host} {partition} {field}: {:?}",
+                        out.findings
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
     let source = br#"use scheduleLocal as post from "@exact/notifications"
 component Notes:

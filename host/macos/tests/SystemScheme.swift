@@ -3,7 +3,8 @@
 private let NSApp = NSView()
 private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
-private let readsScreen = true
+private let readsScreen = false
+private let readsOrientation = true
 private let readsNativeChain = false
 private let readsFullscreen = false
 private let readsScreenReader = true
@@ -36,6 +37,7 @@ struct ExactWindowFrames {
       monitor.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
     precondition(display == displayOrientation(monitor.frame.size, CGDisplayRotation(id)))
   }
+  precondition(!hasScreen, "orientation alone must leave the screen insets absent")
   if hasScheme { view.schemes.append(dark) }
   precondition(hasReader, "the reader is known in the first report")
   readers.append(reader)
@@ -46,9 +48,18 @@ MainActor.assumeIsolated {
   _ = NSApplication.shared
   let wide = CGSize(width: 1920, height: 1080)
   let tall = CGSize(width: 1080, height: 1920)
-  for (turn, bits) in [2, 5, 11, 12].enumerated() {
-    let size = turn.isMultiple(of: 2) ? wide : tall
-    precondition(displayOrientation(size, Double(turn * 90)) == UInt32(bits) << 21)
+  // Screen Orientation §2.2. The frame is the shape after rotation.
+  let types = [
+    "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary",
+  ]
+  for (size, primary, secondary) in [
+    (wide, "landscape-primary", "landscape-secondary"),
+    (tall, "portrait-primary", "portrait-secondary"),
+  ] {
+    for (turn, expected) in [primary, primary, secondary, secondary].enumerated() {
+      let bits = Int(displayOrientation(size, Double(turn * 90)) >> 21)
+      precondition(types[bits & 3] == expected && bits >> 2 == turn)
+    }
   }
   let system = NSView()
   system.addSubview(NSApp)
@@ -78,6 +89,15 @@ MainActor.assumeIsolated {
   precondition(host.schemes == [true] && host.openings == 0, "missing system dark before open")
   acceptRetry()
   precondition(host.schemes == [true, true] && host.openings == 1)
+  for name in [
+    NSWindow.didChangeScreenNotification, NSApplication.didChangeScreenParametersNotification,
+  ] {
+    precondition(!host.needsLayout)
+    NotificationCenter.default.post(name: name, object: window)
+    precondition(host.needsLayout)
+    host.layoutSubtreeIfNeeded()
+    precondition(host.schemes.count == 2)
+  }
   host.schemes.removeAll()
   NSApp.appearance = light
   host.additionalSafeAreaInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)

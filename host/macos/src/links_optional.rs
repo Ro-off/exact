@@ -256,10 +256,8 @@ let macKeyFlags = SceneFlag.fieldKey
             }
             for (name, enabled) in [
                 ("readsWindowContent", selected.window_content_insets),
-                (
-                    "readsScreen",
-                    selected.screen_insets || selected.archive_plan.screen_turn,
-                ),
+                ("readsScreen", selected.screen_insets),
+                ("readsOrientation", selected.archive_plan.screen_turn),
                 ("readsNativeChain", selected.native_chain),
                 ("readsFullscreen", selected.fullscreen),
                 ("readsAuxiliary", selected.auxiliary_areas),

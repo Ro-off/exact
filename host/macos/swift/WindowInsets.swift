@@ -72,7 +72,7 @@ final class WindowSource: NSObject {
       center.addObserver(self, selector: act, name: name, object: object)
     }
     if readsNativeChain { listen(NSWindow.didMoveNotification, on: window) }
-    if readsScreen {
+    if readsScreen || readsOrientation {
       listen(NSWindow.didChangeScreenNotification, on: window)
       listen(NSApplication.didChangeScreenParametersNotification, on: nil)
     }

@@ -1416,6 +1416,10 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[test]
 fn resource_usage_links_for_its_field_or_reload() {
+    let fold = include_str!("../../../fold/FoldHost.swift");
+    assert!(fold.contains("preferences: screenOrientation(view) |"));
+    let scene = include_str!("../../../screen-turn/SceneGeometry.swift");
+    assert!(scene.contains("screen.sessions.forEach(resampleScreen)"));
     for (field, ty) in [
         ("prefersReducedResourceUsage", "bool"),
         ("prefersReducedMotion", "bool"),
@@ -1439,13 +1443,20 @@ fn resource_usage_links_for_its_field_or_reload() {
             );
             assert_eq!(crate::selection::fold_env(&plan), field != "width");
             let mut sources = Vec::new();
+            let mut registry = String::new();
             own.link_screen_requests(
                 "exact_session_",
                 &mut String::new(),
-                &mut String::new(),
+                &mut registry,
                 &mut sources,
             )
             .unwrap();
+            assert_eq!(
+                registry.contains(
+                    "func resampleScreen(_ view: SessionView) {\n  view.scheduleViewportUpdate()"
+                ),
+                resident || turn
+            );
             for file in ["SceneGeometry.swift", "ScreenOrientation.swift"] {
                 assert_eq!(sources.iter().any(|p| p.ends_with(file)), resident || turn);
             }

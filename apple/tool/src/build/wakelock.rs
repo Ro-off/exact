@@ -13,6 +13,12 @@ pub fn visibility_sources() -> [PathBuf; 2] {
     ]
 }
 
+pub(super) fn reject_unlinked_orientation(plan: &exact_plan::Plan) -> Result<(), String> {
+    reject_if!(crate::selection::screen_turn(plan) =>
+        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app without collections. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
+    Ok(())
+}
+
 impl Selected {
     pub(super) fn link_screen_requests(
         &self,

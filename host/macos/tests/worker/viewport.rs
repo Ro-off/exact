@@ -51,6 +51,12 @@ component App:
                 field.starts_with("orientation")
             );
             if reads {
+                assert!(
+                    swift.contains("private let readsScreen = false\n"),
+                    "{field}"
+                );
+                let turns = field.starts_with("orientation");
+                assert!(swift.contains(&format!("private let readsOrientation = {turns}\n")));
                 let reader = field == "screenReader";
                 assert!(swift.contains(&format!("private let readsScreenReader = {reader}\n")));
                 let screen = matches!(field, "displayMode" | "fullscreen");

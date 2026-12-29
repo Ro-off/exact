@@ -8,9 +8,10 @@ import AppKit
   reading.display |= displayOrientation(screen.frame.size, degrees)
 }
 
+// CGDisplayRotation gives clockwise degrees. The frame already has the rotated dimensions.
 func displayOrientation(_ size: CGSize, _ degrees: Double) -> UInt32 {
   let turns = UInt32(truncatingIfNeeded: Int((degrees / 90).rounded())) & 3
-  let wide = turns.isMultiple(of: 2) ? size.width > size.height : size.height > size.width
-  let kind = [UInt32(0), 2, 1, 3][Int((turns + (wide ? 1 : 0)) % 4)]
+  let shape: UInt32 = size.width > size.height ? 2 : 0
+  let kind = shape | (turns >> 1)
   return (kind | turns << 2) << 21
 }
