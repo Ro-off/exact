@@ -4,7 +4,7 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 124] = [
+const SEEDS: [(&str, &str, &str); 125] = [
     ("mid_selection", "anchor = boundary(start)", "anchor = start"),
     ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
     ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
@@ -43,7 +43,8 @@ const SEEDS: [(&str, &str, &str); 124] = [
     ("tab_stays", "event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed", "false"),
     ("button_and_canvas", "if (page.isFocused) blur(0)", "Unit"),
     ("wheel_modifiers", "/ page.density, event.metaState)", "/ page.density, 0)"),
-    ("late_key", "page.surfaces.any { it.input.key(event) } || super", "super"),
+    ("late_key", "!event.isMetaPressed && page.surfaces.any { it.input.key(event) } || super", "super"),
+    ("chord_twice", "!event.isMetaPressed && page.surfaces", "page.surfaces"),
     ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
     ("back_touch", "page.predictiveBackTakes(event)", "false"),
     ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),

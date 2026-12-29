@@ -23,7 +23,7 @@ internal fun named(key: Int): String? = when (key) {
     else -> null
 }
 
-/** Reads the keys of one keyboard focus after the other. */
+/** Names the keys of one element at a time, and joins a dead key with the character after it. */
 internal class KeyReader {
     /** The accent of a dead key, for the next character. */
     var accent = 0

@@ -457,6 +457,9 @@ class SurfaceHostTest {
         mounted().events.clear()
         check(connection.sendKeyEvent(android.view.KeyEvent(0, 29)) && connection.sendKeyEvent(android.view.KeyEvent(1, 29)))
         expect(listOf("down KeyA a 0", "up KeyA a 0"), mounted().events)
+        // Android gets a chord with Meta, and the window then gives it to the surface.
+        check(!connection.sendKeyEvent(android.view.KeyEvent(0, 31, metaState = 0x10000)))
+        expect(2, mounted().events.size)
         check(connection.setComposingText("🙂🙂", 1))
         check(connection.setSelection(2, 2))
         check(connection.deleteSurroundingText(1, 1))
