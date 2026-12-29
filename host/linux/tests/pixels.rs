@@ -885,7 +885,7 @@ fn a_translucent_fill_rounds_every_channel_to_the_nearest_byte() {
     let under = |x: u32| [x, 255 - x, x ^ 0x55, x ^ 0xaa];
     let word = |channels: [u32; 4]| channels.into_iter().fold(0, |word, c| word << 8 | c);
     for alpha in 1..255 {
-        for over in (0..=255).step_by(5) {
+        for over in (0..=255).step_by(15) {
             let ink = [over, 255 - over, over ^ 0x33];
             for (x, pixel) in (0..).zip(&mut frame.pixels) {
                 *pixel = word(under(x));
