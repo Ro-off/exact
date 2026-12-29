@@ -150,7 +150,13 @@ pub(super) fn admit(
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
         if own.config.queries.is_none() && origin.as_ref().is_none_or(|o| o.account_sources) {
-            app_bytecode = app_bytecode::resolve(
+            let admit = if own.embedded && origin.is_none() {
+                // The host session answers the calls if the app supplies no code.
+                app_bytecode::supplied
+            } else {
+                app_bytecode::resolve
+            };
+            app_bytecode = admit(
                 app_dir,
                 &compiled.0,
                 &compiled.1,

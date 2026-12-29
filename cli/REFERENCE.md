@@ -5587,8 +5587,9 @@ exact swift: Select Swift inputs for an app-owned session.
 
 Usage: exact swift <host> --out <string> [--sdk <string>]
 
-From the app directory, use --json for sources, defines and Rust flags.
-Decode base64 resources to their bundle paths. Pass --sdk for iOS.
+In the app directory, use --json for files, defines and Rust flags.
+Decode base64 resources to bundle paths. Use --sdk on iOS.
+With no app.ts or app.ibc, answer app-source calls.
 
 Hosts: ios, macos; it needs one.
 Target: none.

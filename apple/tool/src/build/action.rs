@@ -168,6 +168,7 @@ pub fn embedded_swift(
 
 /// Select the UIKit presenters for a checked plan and the SDK used to link it.
 /// The caller owns the session, launch, appLinks, transport and final link.
+/// With no app.ts or app.ibc, that session must answer app-source calls.
 pub fn embedded_swift_for_sdk(
     app_dir: &Path,
     compiled: (exact_plan::Plan, contract::SourceMap),

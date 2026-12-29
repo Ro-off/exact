@@ -205,12 +205,15 @@ fn swift_reports_bundle_resources_separately() {
 }
 
 #[test]
-fn swift_embeds_vectors_on_both_hosts_and_selects_appkit_scrolling() {
+fn swift_embeds_a_live_svg_in_a_scroll_view_on_both_hosts() {
     let files: Files = &[
-        ("app.contract", br#"component App:
+        ("app.contract", br#"type Caption = { label: string }
+
+component App:
+  resource caption = station() as shape Caption
   view:
     column height=40 overflow-y="auto":
-      svg width=24 height=80 viewBox="0 0 24 24" aria-label="Logo":
+      svg width=24 height=80 viewBox="0 0 24 24" aria-label=caption.label:
         path d="M12 5v14M5 12h14"
 "#),
         ("app.json", br#"{"app":{"id":"dev.example.host","name":"Host"},"host":{"macos":{"workerEngine":false}}}"#),

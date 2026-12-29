@@ -73,10 +73,32 @@ pub(super) fn resolve(
     development: bool,
     resident: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    if let Some(bytes) = supplied(dir, plan, map, development, resident)? {
+        return Ok(Some(bytes));
+    }
+    let sources = exact_core_plan::app_sources(plan);
+    if !sources.is_empty() && !(development && resident) {
+        let flavor = if development {
+            "standalone development"
+        } else {
+            "release"
+        };
+        return Err(format!("iOS {flavor} cannot answer app-source calls from {}. Supply app.ts or precompiled app.ibc beside app.contract.", sources.join(", ")));
+    }
+    Ok(None)
+}
+
+/// Admit app.ts or app.ibc if present.
+pub(super) fn supplied(
+    dir: &Path,
+    plan: &Plan,
+    map: &SourceMap,
+    development: bool,
+    resident: bool,
+) -> Result<Option<Vec<u8>>, String> {
     // Only an account collection can supply app sources on iOS.
     let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
-    let sources = exact_core_plan::app_sources(plan);
     let authored = !resident && dir.join("app.ts").is_file();
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
@@ -88,7 +110,7 @@ pub(super) fn resolve(
             headers: exact_core_plan::secret_header_names(plan),
         })
     };
-    if authored && !sources.is_empty() {
+    if authored && !exact_core_plan::app_sources(plan).is_empty() {
         let declarations = map
             .publication_declarations(plan, true, false)?
             .ok_or("missing TypeScript declarations for app.ts")?;
@@ -120,14 +142,6 @@ pub(super) fn resolve(
         admit_kept(store, &bytes, &reserved()?, &actor)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
-    }
-    if !sources.is_empty() && !(development && resident) {
-        let flavor = if development {
-            "standalone development"
-        } else {
-            "release"
-        };
-        return Err(format!("iOS {flavor} cannot answer app-source calls from {}. Supply app.ts or precompiled app.ibc beside app.contract.", sources.join(", ")));
     }
     Ok(None)
 }
