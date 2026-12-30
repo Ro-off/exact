@@ -4,6 +4,18 @@ private let customSidebarFlag: UInt32 = 8192
 
 private final class CustomSidebarEdge: NSView {
   var custom: MacCustomSidebarHost?
+  weak var host: SessionView?
+
+  // The pane is beside the page, so a click that no control takes does not reach the page.
+  override func rightMouseDown(with event: NSEvent) {
+    if let host, host.pointerRoot === host, let pane = custom?.pane,
+      pane.visibleContentBounds.contains(pane.convert(event.locationInWindow, from: nil))
+    {
+      host.rightMouseDown(with: event)
+    } else {
+      super.rightMouseDown(with: event)
+    }
+  }
 }
 
 @MainActor func customSidebarContainer(_ tabs: NSView) -> NSView {
@@ -122,6 +134,7 @@ private final class MacCustomSidebarHost {
     }
   }
   edge.custom = held
+  edge.host = host
   host.keyViewLoopDirty = true
   placeCustomSubtree(host, owner.node, in: snapshot)
   pane.onLayout?()

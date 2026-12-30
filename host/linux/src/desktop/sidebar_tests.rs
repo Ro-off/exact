@@ -218,3 +218,50 @@ fn custom_sidebar_hands_the_controls_back_to_the_page() {
         },
     );
 }
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pane_that_returns_has_the_height_of_its_window() {
+    let plan = contract::compile(
+        r#"component App:
+  state open = true
+  action swap:
+    open = !open
+  view:
+    row width="100%" height="100%":
+      aside toolbarPlacement="sidebar" height="100%" justify-content="flex-end" display=(open ? "flex" : "none"):
+        button "Last" press=swap
+      button "Swap" press=swap
+"#,
+    )
+    .unwrap();
+    in_window(
+        "sidebar::tests::seeded_a_pane_that_returns_has_the_height_of_its_window",
+        plan,
+        async {
+            let hand = Hand::opened("Swap").await;
+            hand.shows("Last").await;
+            let last = labelled(hand.0.upcast_ref(), "Last").unwrap();
+            let split = last.ancestor(gtk4::Paned::static_type()).unwrap();
+            let ground = last.ancestor(gtk4::Overlay::static_type()).unwrap();
+            let ground = ground.downcast::<gtk4::Overlay>().unwrap().child().unwrap();
+            let before = split.height();
+            hand.eventually(|_| ground.height_request() == before).await;
+            hand.click("1", "Swap").await;
+            hand.eventually(|_| !ground.is_mapped()).await;
+            hand.0
+                .set_default_size(hand.0.width(), hand.0.height() - 120);
+            hand.eventually(|_| split.height() == before - 120).await;
+            // The bottom of the last control in every frame that shows the pane.
+            let ends = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let seen = ends.clone();
+            ground
+                .connect_height_request_notify(move |g| seen.borrow_mut().push(g.height_request()));
+            hand.click("1", "Swap").await;
+            hand.eventually(|_| ground.is_mapped() && ground.height_request() == before - 120)
+                .await;
+            assert_eq!(ends.borrow()[..], [before - 120]);
+            hand.0.close();
+        },
+    );
+}

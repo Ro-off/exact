@@ -135,6 +135,20 @@ fn a_custom_aside_lives_in_the_native_sidebar_of_the_window() {
         .replace(
             r#"display="flex""#,
             r#"display=(pressed == 1 ? "none" : "flex")"#,
+        )
+        .replace(
+            "  view:\n    row width=\"100%\" height=\"100%\" viewport-fit=\"cover\":\n",
+            r#"  action pick:
+    search = "picked"
+  view:
+    row width="100%" height="100%" viewport-fit="cover":
+      column id="options" popover="auto" role="menu":
+        button "Pick" press=pick popovertarget="options" popovertargetaction="hide"
+"#,
+        )
+        .replace(
+            r#"testId="nav-Library""#,
+            r#"contextPopover="options" testId="nav-Library""#,
         );
     fs::write(app.path().join("app.contract"), source).unwrap();
     let home = exercise_window(

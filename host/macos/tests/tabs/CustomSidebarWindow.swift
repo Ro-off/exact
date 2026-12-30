@@ -43,6 +43,20 @@ extension ExactMacAppDelegate {
       }
     }
 
+    let library = test.view("nav-Library")!
+    let middle = NSPoint(x: library.bounds.midX, y: library.bounds.midY)
+    let click = NSEvent.mouseEvent(
+      with: .rightMouseDown, location: library.convert(middle, to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    host.contentHit(at: click.locationInWindow)?.rightMouseDown(with: click)
+    let menus = host.menuHostStorage as! MacMenuHost
+    expect(
+      menus.activeContextMenu?.items.map(\.title) == ["Pick"],
+      "a right click in the pane opens no menu")
+    menus.activeContextMenu!.performActionForItem(at: 0)
+    expect(search.stringValue == "picked", "the menu of the pane did not act")
+
     expect(host.postScriptText(test.id("sidebar-search")!, "hello"), "sidebar input failed")
     expect(search.stringValue == "hello", "the search field did not show the edit")
     expect(

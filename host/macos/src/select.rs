@@ -52,7 +52,7 @@ macro_rules! selection_flags {
             $($core:ident: $linked:literal $([$($core_need:ident),+])?
                 $(derived($archive:expr))? $(from $core_test:expr)?,)*
         }
-        swift($plan:ident, $config:ident, $release:ident, $views:ident, $modules:ident)
+        swift($plan:ident, $config:ident, $release:ident, $views:ident, $modules:ident, $panes:ident)
         deriving_from $base:ident {
             $($flag:ident: $enabled:literal $([$($need:ident),+])? $(=> $name:literal)?
                 $(derived($derived:expr))? $(from $predicate:expr)?,)*
@@ -138,6 +138,7 @@ macro_rules! selection_flags {
 
             fn from_plan(
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
+                $panes: bool,
             ) -> Self {
                 use EventKind::*;
                 let default_world = default_world($plan, $config);
@@ -427,7 +428,7 @@ selection_flags! {
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
         any_expression: false from config.any_expression,
     }
-    swift(plan, config, release, local_views, app_modules) deriving_from base {
+    swift(plan, config, release, local_views, app_modules, panes) deriving_from base {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || has_style(plan, StyleId::WritingMode)
@@ -547,8 +548,8 @@ selection_flags! {
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from selection::segments(plan, Role::Tablist, Role::Tab, AccessibilitySelected),
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
-        custom_sidebar: true [shown] from exact_core_link::plan_uses_custom_sidebar(plan),
-        tab_sidebar: true from exact_core_link::plan_uses_custom_sidebar(plan)
+        custom_sidebar: true [shown] from panes && exact_core_link::plan_uses_custom_sidebar(plan),
+        tab_sidebar: true from (panes && exact_core_link::plan_uses_custom_sidebar(plan))
             || (exact_core_link::plan_uses_native_tab_bar(plan)
                 && exact_core_link::plan_uses_sidebar_tabs(plan)),
         tab_presentation: true [hint] derived(base.tab_sidebar && plan.resources.iter().any(|r| exact_core_plan::geometry_tab_presentation(plan, r))),
@@ -1130,7 +1131,9 @@ pub(crate) fn select_with_modules(
     session: Session,
     widget_values: bool,
 ) -> SelectedPlan {
-    let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    // The sessions of a collection and of an account have no owner that a pane could report to.
+    let panes = !matches!(session, Session::Origin | Session::Account);
+    let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules, panes);
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
