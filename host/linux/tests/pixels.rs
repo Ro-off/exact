@@ -7,6 +7,7 @@
 //! must agree on. Where exact2 drew a flat colour, one that fills a region of its image,
 //! this host draws that colour. Where exact2 blended an edge, this host draws one of the
 //! flat colours beside it.
+use exact_linux::frame::{Clip, SQUARE};
 use exact_linux::{Frame, Host};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1340,4 +1341,31 @@ component Item:
     assert_eq!(host.frame().unwrap().pixel(10, 10), Some(0xff00ff00));
     host.press(host.find("close").unwrap()).unwrap();
     assert_eq!(host.frame().unwrap().pixel(10, 10), Some(0xffff0000));
+}
+
+#[test]
+fn a_translucent_fill_rounds_every_channel_to_the_nearest_byte() {
+    let mut frame = Frame::new(256, 1, 0xffff_ffff);
+    let row = frame.bounds();
+    // The channels of one pixel differ, so a carry from one into the next shows.
+    let under = |x: u32| [x, 255 - x, x ^ 0x55, x ^ 0xaa];
+    let word = |channels: [u32; 4]| channels.into_iter().fold(0, |word, c| word << 8 | c);
+    for alpha in 1..255 {
+        for over in (0..=255).step_by(15) {
+            let ink = [over, 255 - over, over ^ 0x33];
+            for (x, pixel) in (0..).zip(&mut frame.pixels) {
+                *pixel = word(under(x));
+            }
+            let rgba = word([ink[0], ink[1], ink[2], alpha]);
+            frame.fill(row, SQUARE, Clip::to(row), rgba);
+            for (x, &pixel) in (0..).zip(&frame.pixels) {
+                let below = under(x);
+                let above = [255, ink[0], ink[1], ink[2]];
+                let mixed = std::array::from_fn(|i| {
+                    (above[i] * alpha + below[i] * (255 - alpha) + 127) / 255
+                });
+                assert_eq!(pixel, word(mixed), "{rgba:08x} over {:08x}", word(below));
+            }
+        }
+    }
 }
